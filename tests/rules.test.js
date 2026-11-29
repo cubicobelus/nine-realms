@@ -1,0 +1,313 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Game = require('../src/game.js');
+const Bots = require('../src/bots.js');
+
+// ---- helpers --------------------------------------------------------------
+function blankGame(seed) {
+  const g = Game.createGame({ seed: seed || 1 });
+  for (const t of Game.ALL_TILES) { g.owner[t] = Game.SPACE; g.troops[t] = 0; }
+  g.states = [[], [], [], []];
+  return g;
+}
+function give(g, n, tiles, troops) {
+  for (const t of tiles) { g.owner[t] = n; g.states[n].push(t); g.troops[t] = troops === undefined ? 1 : troops; }
+}
+// Put the player (red) in the action phase with no reinforcements left.
+function toActions(g) {
+  g.current = 0;
+  Game.startPlayerTurn(g);
+  while (g.phase === 'reinforce' || g.phase === 'picker') {
+    if (g.phase === 'picker') Game.pickerConfirm(g, g.picker.max);
+    else Game.clickTile(g, g.states[0][0]);
+  }
+  assert.equal(g.phase, 'actions');
+}
+function ownedTilesConnected(g) {
+  const tiles = Game.ALL_TILES.filter((t) => g.owner[t] >= 0);
+  const seen = new Set([tiles[0]]);
+  const stack = [tiles[0]];
+  while (stack.length) {
+    const c = stack.pop();
+    for (const d of Game.DIRS) {
+      const nb = c + d;
+      if (Game.isValidTerritory(nb) && g.owner[nb] >= 0 && !seen.has(nb)) { seen.add(nb); stack.push(nb); }
+    }
+  }
+  return seen.size === tiles.length;
+}
+
+// ---- odds -----------------------------------------------------------------
+test('round_outcomes 3 attackers vs 2 defenders: 2890/2611/2275 of 7776', () => {
+  const counts = {};
+  for (const [al, dl, p] of Bots.roundOutcomes(3, 2)) counts[al + ',' + dl] = Math.round(p * 7776);
+  assert.equal(counts['0,2'], 2890);   // attacker wins both
+  assert.equal(counts['1,1'], 2611);
+  assert.equal(counts['2,0'], 2275);   // defender wins both
+});
+
+test('attack win probability: 2v1 about 0.4167 and 3v2 about 0.363', () => {
+  assert.ok(Math.abs(Bots.attackWinProbability(2, 1) - 0.4167) < 0.001);
+  assert.ok(Math.abs(Bots.attackWinProbability(3, 2) - 0.363) < 0.002);
+});
+
+test('edge cases of the odds solver', () => {
+  assert.equal(Bots.attackWinProbability(5, 0), 1);
+  assert.equal(Bots.attackWinProbability(1, 3), 0);
+  assert.equal(Bots.expectedSurvivingAttackers(1, 3), 0);
+  const s = Bots.expectedSurvivingAttackers(10, 3);
+  assert.ok(s > 1 && s <= 10);
+});
+
+test('a large stack (400 vs 300) does not throw', () => {
+  assert.doesNotThrow(() => {
+    const p = Bots.attackWinProbability(400, 300);
+    assert.ok(p > 0.99 && p <= 1);
+    Bots.expectedSurvivingAttackers(400, 300);
+  });
+});
+
+// ---- map and economy --------------------------------------------------------
+test('map generation: owned tiles are connected for 50 seeds', () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const g = Game.createGame({ seed });
+    assert.ok(ownedTilesConnected(g), 'seed ' + seed);
+    for (let n = 0; n < 4; n++) {
+      for (const t of g.states[n]) {
+        assert.equal(g.owner[t], n);
+        assert.ok(g.troops[t] >= 1 && g.troops[t] <= 5);
+      }
+    }
+  }
+});
+
+test('same seed gives the same map', () => {
+  const a = Game.createGame({ seed: 77 }), b = Game.createGame({ seed: 77 });
+  assert.deepEqual(Array.from(a.owner), Array.from(b.owner));
+  assert.deepEqual(a.troops, b.troops);
+});
+
+test('continent bonus values match the border-edge formula', () => {
+  const byName = {};
+  for (const c of Game.CONTINENTS) {
+    const set = new Set(c.tiles);
+    let edges = 0;
+    for (const t of c.tiles) for (const d of Game.DIRS) {
+      const nb = t + d;
+      if (nb >= 11 && nb <= 99 && nb % 10 !== 0 && !set.has(nb)) edges++;
+    }
+    assert.equal(c.bonus, Math.max(2, Math.floor(edges / 2)), c.name);
+    byName[c.name] = c.bonus;
+  }
+  assert.equal(byName['Ashwood'], 3);        // corner
+  assert.equal(byName['Boreal Reach'], 4);   // edge
+  assert.equal(byName['Meridian'], 6);       // centre
+});
+
+// Hand every unowned tile except `keepSpace` to green, so continents are not
+// accidentally "all space".
+function fillRest(g, keepSpace) {
+  for (const t of Game.ALL_TILES) {
+    if (g.owner[t] === Game.SPACE && t !== keepSpace) give(g, 3, [t], 1);
+  }
+}
+
+test('reinforcements: 3 + territories/3, plus continent bonuses', () => {
+  const g = blankGame();
+  give(g, 0, [11, 14, 17, 41, 44, 47]);
+  fillRest(g);
+  assert.equal(Game.calculateReinforcements(g, 0), 3 + 2);
+  const h = blankGame();
+  give(h, 0, [11, 12, 13, 21, 22, 23, 31, 32, 33]);          // all of Ashwood (+3)
+  fillRest(h);
+  assert.equal(Game.calculateReinforcements(h, 0), 3 + 3 + 3);
+  // neutral space inside a block does not stop the block counting
+  const k = blankGame();
+  give(k, 0, [11, 12, 13, 21, 23, 31, 32, 33]);              // 22 is space
+  fillRest(k, 22);
+  assert.equal(Game.calculateReinforcements(k, 0), 3 + 2 + 3);
+  // an empty nation still gets the minimum of 3
+  assert.equal(Game.calculateReinforcements(blankGame(), 1), 3);
+});
+
+// ---- fortify and attack rules ---------------------------------------------------
+test('fortify is refused between disconnected own tiles', () => {
+  const g = blankGame();
+  give(g, 0, [11, 12], 6);
+  give(g, 0, [55], 3);
+  give(g, 1, [99], 3);
+  toActions(g);
+  const t11 = g.troops[11], t12 = g.troops[12];
+  assert.ok(Game.pressFortify(g));
+  Game.clickTile(g, 12);
+  assert.equal(g.phase, 'fortifyTo');
+  Game.clickTile(g, 55);
+  assert.equal(g.phase, 'fortifyTo', 'stays on the same step');
+  assert.match(g.statusLines[g.statusLines.length - 1], /not connected/);
+  assert.equal(g.troops[12], t12);
+  assert.equal(g.troops[55], 3);
+  // a connected target works
+  Game.clickTile(g, 11);
+  assert.equal(g.phase, 'picker');
+  Game.pickerConfirm(g, 2);
+  assert.equal(g.troops[11], t11 + 2);
+  assert.equal(g.troops[12], t12 - 2);
+  assert.equal(g.phase, 'actions');
+});
+
+test('B-2: attack is refused once fortify has started, even if cancelled', () => {
+  const g = blankGame();
+  give(g, 0, [11, 12], 6);
+  give(g, 1, [13], 2);
+  toActions(g);
+  assert.ok(Game.canAttack(g));
+  assert.ok(Game.pressFortify(g));
+  assert.ok(Game.cancel(g));
+  assert.equal(g.phase, 'actions');
+  assert.equal(Game.canAttack(g), false);
+  assert.equal(Game.pressAttack(g), false);
+  assert.equal(g.phase, 'actions');
+  assert.ok(Game.pressFortify(g), 'fortify again is allowed');
+});
+
+test('B-2: invalid fortify clicks change nothing but the message', () => {
+  const g = blankGame();
+  give(g, 0, [11, 12, 13], 4);
+  give(g, 1, [14], 4);
+  toActions(g);
+  const before = g.troops.slice();
+  Game.pressFortify(g);
+  Game.clickTile(g, 14);                      // not mine
+  assert.equal(g.phase, 'fortifyFrom');
+  Game.clickTile(g, 11);
+  Game.clickTile(g, 11);                      // same tile as target
+  assert.equal(g.phase, 'fortifyTo');
+  Game.clickTile(g, 14);                      // enemy tile
+  assert.equal(g.phase, 'fortifyTo');
+  assert.deepEqual(g.troops, before);
+});
+
+test('B-4: cancel steps back one level; conquest picker cannot be cancelled', () => {
+  const g = blankGame();
+  give(g, 0, [11, 12], 6);
+  give(g, 1, [13], 1);
+  toActions(g);
+  Game.pressAttack(g);
+  assert.equal(g.phase, 'attackFrom');
+  Game.clickTile(g, 12);
+  assert.equal(g.phase, 'attackTo');
+  assert.deepEqual(Game.attackTargets(g), [13]);
+  assert.ok(Game.cancel(g));
+  assert.equal(g.phase, 'attackFrom');
+  assert.ok(Game.cancel(g));
+  assert.equal(g.phase, 'actions');
+  assert.equal(Game.canAttack(g), true, 'cancelling an attack keeps attack available');
+  // reinforce picker -> choose another tile
+  const h = blankGame();
+  give(h, 0, [11, 12], 3);
+  give(h, 1, [13], 1);
+  h.current = 0;
+  Game.startPlayerTurn(h);
+  Game.clickTile(h, 11);
+  assert.equal(h.phase, 'picker');
+  h.picker.typed = '2';
+  assert.ok(Game.escapeKey(h));               // first Escape clears the digits
+  assert.equal(h.phase, 'picker');
+  assert.equal(h.picker.typed, '');
+  assert.ok(Game.escapeKey(h));               // second one cancels
+  assert.equal(h.phase, 'reinforce');
+});
+
+test('B-1: game over locks the board and the buttons', () => {
+  const g = blankGame();
+  give(g, 0, [11], 60);
+  give(g, 1, [12], 1);
+  toActions(g);
+  Game.pressAttack(g);
+  Game.clickTile(g, 11);
+  Game.clickTile(g, 12);
+  assert.equal(g.phase, 'picker');
+  assert.equal(Game.canCancel(g), false);
+  assert.equal(Game.cancel(g), false);
+  Game.pickerConfirm(g, 5);
+  assert.equal(g.over, true);
+  assert.equal(g.phase, 'over');
+  assert.match(g.result.text, /YOU WIN/);
+  const snapshot = g.troops.slice();
+  assert.equal(Game.pressAttack(g), false);
+  assert.equal(Game.pressFortify(g), false);
+  assert.equal(Game.pressEndTurn(g), false);
+  Game.clickTile(g, 11); Game.clickTile(g, 12);
+  assert.deepEqual(g.troops, snapshot);
+  assert.match(g.statusLines[0], /YOU WIN/);
+});
+
+// ---- bots --------------------------------------------------------------------
+test('headless Auto game (4 expert bots) finishes with one winner', () => {
+  const g = Game.createGame({ seed: 12345, auto: true });
+  Game.beginGame(g);
+  const winner = Game.playToEnd(g, 4000);
+  assert.ok(winner >= 0, 'finished');
+  assert.equal(g.over, true);
+  const alive = [0, 1, 2, 3].filter((n) => g.states[n].length > 0);
+  assert.deepEqual(alive, [winner]);
+  assert.match(g.result.text, /wins the auto game/);
+});
+
+test('every bot level plays a full game without error', () => {
+  for (const level of ['easy', 'medium', 'hard', 'expert']) {
+    const g = Game.createGame({ seed: 5, auto: true, levels: [level, level, level, level] });
+    assert.doesNotThrow(() => Game.playToEnd(g, 600), level);
+  }
+});
+
+test('easy bot fortify makes 1 to 3 moves', () => {
+  const seen = new Set();
+  for (let seed = 1; seed <= 60; seed++) {
+    const g = blankGame(seed);
+    give(g, 1, [11, 12, 13, 21, 22, 23], 20);
+    const lines = [];
+    g.log = (m) => lines.push(m);
+    Bots.fortifyEasy(g, 1);
+    assert.ok(lines.length >= 1 && lines.length <= 3);
+    seen.add(lines.length);
+    assert.equal(Game.totalTroops(g, 1), 120, 'troops are conserved');
+  }
+  assert.ok(seen.has(2) || seen.has(3), 'sometimes more than one move');
+});
+
+test('medium bot fortify repeats until no interior source is left (cap 10)', () => {
+  const block = [44, 45, 46, 54, 55, 56, 64, 65, 66];
+  const g = blankGame();
+  give(g, 1, block, 1);
+  g.troops[55] = 10;                          // only interior tile
+  const lines = [];
+  g.log = (m) => lines.push(m);
+  Bots.fortifyMedium(g, 1);
+  assert.equal(lines.length, 3);              // 10 -> 7 -> 4 -> 1
+  assert.equal(g.troops[55], 1);
+  assert.equal(Game.totalTroops(g, 1), 18);
+
+  const h = blankGame();
+  give(h, 1, block, 1);
+  h.troops[55] = 100;
+  const lines2 = [];
+  h.log = (m) => lines2.push(m);
+  Bots.fortifyMedium(h, 1);
+  assert.equal(lines2.length, 10);            // capped
+  assert.equal(h.troops[55], 100 - 30);
+});
+
+test('bot turn on a fresh map keeps troop and ownership books consistent', () => {
+  const g = Game.createGame({ seed: 9, auto: true });
+  Game.beginGame(g);
+  for (let i = 0; i < 40 && !g.over; i++) {
+    Game.stepTurn(g);
+    let count = 0;
+    for (let n = 0; n < 4; n++) {
+      for (const t of g.states[n]) { assert.equal(g.owner[t], n); assert.ok(g.troops[t] >= 1); count++; }
+    }
+    assert.equal(count, Game.ALL_TILES.filter((t) => g.owner[t] >= 0).length);
+  }
+});

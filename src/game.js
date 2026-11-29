@@ -1,0 +1,680 @@
+/* Nine Realms - game state and rules. No DOM access in this file.
+ *
+ * Classic script: attaches NineGame to window in a browser, and exports the
+ * same object under Node (module.exports) so bots and tests can run headless.
+ *
+ * Tiles are numbered row*10+col, rows and columns 1..9, row 1 at the bottom.
+ * owner[t] is 0..3 (red, blue, orange, green), -1 for neutral space, -2 for
+ * ids that are not on the board. states[n] is the ordered territory list of
+ * nation n (order matters for bot tie-breaking, as in the original).
+ */
+(function (root) {
+  'use strict';
+
+  const NATIONS = ['red', 'blue', 'orange', 'green'];
+  const NAMES = ['Red', 'Blue', 'Orange', 'Green'];
+  const DIRS = [1, -1, 10, -10];
+  const START_TROOPS = [1, 2, 2, 3, 3, 4, 4, 5];
+  const SPACE = -1;
+  const OFF = -2;
+
+  const CONTINENT_NAMES = [
+    ['Ashwood', 'Boreal Reach', 'Crestlands'],
+    ['Dunmoor', 'Meridian', 'Eastgate'],
+    ['Southfen', 'Stonevale', 'Thornwatch'],
+  ];
+  const CONTINENT_COLORS = {
+    'Ashwood': 'purple', 'Boreal Reach': 'brown', 'Crestlands': 'gray',
+    'Dunmoor': 'pink', 'Meridian': 'magenta', 'Eastgate': 'cyan',
+    'Southfen': 'gold', 'Stonevale': 'navy', 'Thornwatch': 'maroon',
+  };
+
+  function isValidTerritory(t) {
+    return t >= 11 && t <= 99 && t % 10 !== 0;
+  }
+
+  // ---- random numbers -----------------------------------------------------
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---- continents (fixed layout, bonuses from border edges) ---------------
+  function buildContinents() {
+    const list = [];
+    for (let rb = 0; rb < 3; rb++) {
+      for (let cb = 0; cb < 3; cb++) {
+        const tiles = [];
+        for (let r = rb * 3 + 1; r < rb * 3 + 4; r++) {
+          for (let c = cb * 3 + 1; c < cb * 3 + 4; c++) tiles.push(r * 10 + c);
+        }
+        const set = new Set(tiles);
+        let edges = 0;
+        for (const t of tiles) {
+          for (const d of DIRS) {
+            const nb = t + d;
+            if (isValidTerritory(nb) && !set.has(nb)) edges++;
+          }
+        }
+        const name = CONTINENT_NAMES[rb][cb];
+        list.push({
+          name: name, color: CONTINENT_COLORS[name], tiles: tiles,
+          bonus: Math.max(2, Math.floor(edges / 2)), rowBlock: rb, colBlock: cb,
+        });
+      }
+    }
+    return list;
+  }
+  const CONTINENTS = buildContinents();
+
+  // ---- game creation ------------------------------------------------------
+  const ALL_TILES = [];
+  for (let i = 0; i < 91; i++) if (i % 10) ALL_TILES.push(i + 10);
+
+  function ownedConnected(owner) {
+    const tiles = ALL_TILES.filter((t) => owner[t] >= 0);
+    if (!tiles.length) return false;
+    const seen = new Set();
+    const stack = [tiles[0]];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const d of DIRS) {
+        const nb = cur + d;
+        if (isValidTerritory(nb) && owner[nb] >= 0 && !seen.has(nb)) stack.push(nb);
+      }
+    }
+    return seen.size === tiles.length;
+  }
+
+  /* opts: seed (number), level ('easy'|'medium'|'hard'|'expert'),
+   *       auto (true: all four nations are bots), log (function). */
+  function createGame(opts) {
+    opts = opts || {};
+    const seed = (opts.seed === undefined ? Math.floor(Math.random() * 4294967296) : opts.seed) >>> 0;
+    const rng = mulberry32(seed);
+    const g = {
+      seed: seed,
+      rng: rng,
+      rand: function () { return rng(); },
+      randInt: function (a, b) { return a + Math.floor(rng() * (b - a + 1)); },
+      choice: function (arr) { return arr[Math.floor(rng() * arr.length)]; },
+      log: opts.log || function () {},
+      auto: !!opts.auto,
+      level: opts.auto ? 'expert' : (opts.level || 'medium'),
+      levels: null,
+      owner: new Int8Array(100).fill(OFF),
+      troops: new Array(100).fill(0),
+      states: [[], [], [], []],
+      current: 3,            // advanced to 0 (red) on the first step
+      turnCount: 0,
+      phase: 'start',        // start | reinforce | actions | attackFrom | attackTo |
+                             // fortifyFrom | fortifyTo | picker | bots | over
+      sel: null,             // selected source tile while choosing a target
+      pool: 0,               // reinforcements the player still has to place
+      attackLocked: false,   // player has pressed Fortify this turn
+      picker: null,
+      pendingConquest: null,
+      over: false,
+      result: null,          // { winner: nation index, text }
+      statusLines: [],
+    };
+    g.levels = [g.level, g.level, g.level, g.level];
+    if (opts.levels) g.levels = opts.levels.slice();
+
+    // Map: regenerate until every owned tile is 4-connected.
+    for (;;) {
+      g.states = [[], [], [], []];
+      for (const t of ALL_TILES) {
+        const chance = g.randInt(1, 5);
+        if (chance <= 4) { g.owner[t] = chance - 1; g.states[chance - 1].push(t); } else g.owner[t] = SPACE;
+      }
+      if (ownedConnected(g.owner)) break;
+    }
+    for (let n = 0; n < 4; n++) {
+      for (const t of g.states[n]) g.troops[t] = g.choice(START_TROOPS);
+    }
+    return g;
+  }
+
+  // ---- queries ------------------------------------------------------------
+  function ownedContinents(g, n) {
+    const out = [];
+    for (const c of CONTINENTS) {
+      const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
+      if (needed.length && needed.every((t) => g.owner[t] === n)) out.push(c);
+    }
+    return out;
+  }
+
+  function continentBonusFor(g, n) {
+    let sum = 0;
+    for (const c of ownedContinents(g, n)) sum += c.bonus;
+    return sum;
+  }
+
+  function continentBonusMessage(g, n) {
+    const owned = ownedContinents(g, n);
+    if (!owned.length) return '';
+    return ' [Continent bonus: ' + owned.map((c) => c.name + ' (+' + c.bonus + ')').join(', ') + ']';
+  }
+
+  function calculateReinforcements(g, n) {
+    const total = 3 + Math.floor(g.states[n].length / 3) + continentBonusFor(g, n);
+    return total < 3 ? 3 : total;
+  }
+
+  function totalTroops(g, n) {
+    let s = 0;
+    for (const t of g.states[n]) s += g.troops[t];
+    return s;
+  }
+
+  // Are a and b joined by a path through nation n's own tiles?
+  function connected(g, n, a, b) {
+    const seen = new Set();
+    const stack = [a];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (cur === b) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const d of DIRS) {
+        const nb = cur + d;
+        if (isValidTerritory(nb) && g.owner[nb] === n && !seen.has(nb)) stack.push(nb);
+      }
+    }
+    return false;
+  }
+
+  function adjacent(a, b) {
+    return b === a + 1 || b === a - 1 || b === a + 10 || b === a - 10;
+  }
+
+  // Tiles the player could attack from the selected source.
+  function attackTargets(g) {
+    if (g.sel === null) return [];
+    const out = [];
+    for (const d of DIRS) {
+      const nb = g.sel + d;
+      if (isValidTerritory(nb) && g.owner[nb] >= 1) out.push(nb);
+    }
+    return out;
+  }
+
+  // ---- status text --------------------------------------------------------
+  function setStatus(g, message, keepHistory) {
+    if (keepHistory === undefined) keepHistory = true;
+    g.log(message);
+    if (keepHistory) {
+      g.statusLines.push(message);
+      if (g.statusLines.length > 3) g.statusLines = g.statusLines.slice(-3);
+    } else {
+      g.statusLines = [message];
+    }
+  }
+
+  // ---- combat -------------------------------------------------------------
+  /* Fight until the attacker is down to 1 troop or the defender has none.
+   * Returns { ok:false } if the attack could not start, otherwise
+   * { ok:true, conquered, attacking }. On a conquest the move-in is left
+   * pending: call finishConquest(g, movedTroops) to complete it. */
+  function fightBattle(g, from, to) {
+    const a = g.owner[from], d = g.owner[to];
+    if (a < 0 || d < 0 || a === d) { g.log('Invalid squares for attack!'); return { ok: false }; }
+    let attacking = g.troops[from];
+    let defending = g.troops[to];
+    if (attacking <= 1) {
+      g.log('Not enough troops to attack from ' + from);
+      return { ok: false };
+    }
+    let attackLosses = 0, defendLosses = 0;
+    while (attacking > 1 && defending > 0) {
+      const aDice = Math.min(3, attacking - 1);
+      const dDice = Math.min(2, defending);
+      const aRolls = [], dRolls = [];
+      for (let i = 0; i < aDice; i++) aRolls.push(g.randInt(1, 6));
+      for (let i = 0; i < dDice; i++) dRolls.push(g.randInt(1, 6));
+      aRolls.sort((x, y) => y - x);
+      dRolls.sort((x, y) => y - x);
+      let rA = 0, rD = 0;
+      for (let i = 0; i < Math.min(aRolls.length, dRolls.length); i++) {
+        if (aRolls[i] > dRolls[i]) rD++; else rA++;
+      }
+      attackLosses += rA; defendLosses += rD;
+      attacking -= rA; defending -= rD;
+    }
+    g.troops[from] = attacking;
+    g.troops[to] = Math.max(defending, 0);
+    g.log(NAMES[a] + ' lost ' + attackLosses + ' troop(s)');
+    g.log(NAMES[d] + ' lost ' + defendLosses + ' troop(s)');
+    if (defending <= 0) {
+      g.log(NAMES[a] + ' conquered ' + to + ' from ' + NAMES[d] + '!');
+      g.pendingConquest = { from: from, to: to, attacker: a, defender: d, attacking: attacking };
+      return { ok: true, conquered: true, attacking: attacking };
+    }
+    return { ok: true, conquered: false, attacking: attacking };
+  }
+
+  function finishConquest(g, moved) {
+    const c = g.pendingConquest;
+    g.pendingConquest = null;
+    if (!c) return;
+    g.owner[c.to] = c.attacker;
+    g.states[c.attacker].push(c.to);
+    g.troops[c.to] = moved;
+    g.troops[c.from] = c.attacking - moved;
+    const list = g.states[c.defender];
+    list.splice(list.indexOf(c.to), 1);
+    if (list.length === 0) g.log(NAMES[c.defender] + ' player has been eliminated!');
+    checkVictory(g);
+    if (!g.over && !g.auto && g.current === 0) promptActions(g);
+  }
+
+  function checkVictory(g) {
+    if (g.over) return;
+    const active = [];
+    for (let n = 0; n < 4; n++) if (g.states[n].length > 0) active.push(n);
+    if (g.states[0].length === 0 && !g.auto) {
+      gameOver(g, null, 'GAME OVER - you were eliminated.');
+      return;
+    }
+    if (active.length === 1) {
+      const w = active[0];
+      let text;
+      if (g.auto) text = NAMES[w] + ' wins the auto game.';
+      else if (w === 0) text = 'YOU WIN! Red conquered the map.';
+      else text = 'GAME OVER - ' + NAMES[w] + ' won.';
+      gameOver(g, w, text);
+    }
+  }
+
+  function gameOver(g, winner, text) {
+    g.over = true;
+    g.phase = 'over';
+    g.picker = null;
+    g.sel = null;
+    g.result = { winner: winner, text: text };
+    setStatus(g, text, false);
+  }
+
+  // ---- turns --------------------------------------------------------------
+  let botRunner = null;
+  function setBotRunner(fn) { botRunner = fn; }
+
+  function advanceTurn(g) {
+    do {
+      g.current = (g.current + 1) % 4;
+    } while (g.states[g.current].length === 0);
+    g.turnCount++;
+  }
+
+  // Advance to the next nation and play it if it is a bot. Returns true when
+  // control now belongs to the human player (or the game is over).
+  function stepTurn(g) {
+    if (g.over) return true;
+    advanceTurn(g);
+    if (g.current === 0 && !g.auto) {
+      startPlayerTurn(g);
+      return true;
+    }
+    if (g.auto) setStatus(g, NAMES[g.current] + ' (bot) is taking its turn.', false);
+    if (!botRunner) throw new Error('No bot runner registered (load bots.js)');
+    botRunner(g, g.current);
+    return false;
+  }
+
+  function runUntilPlayer(g) {
+    while (!g.over) {
+      if (stepTurn(g)) return;
+    }
+  }
+
+  function printContinentKey(g) {
+    g.log('');
+    g.log('Continent bonuses (own every non-space territory in a 3x3 block):');
+    for (let rb = 2; rb >= 0; rb--) {
+      for (let cb = 0; cb < 3; cb++) {
+        const c = CONTINENTS[rb * 3 + cb];
+        const lo = Math.min.apply(null, c.tiles), hi = Math.max.apply(null, c.tiles);
+        g.log('  ' + (c.name + '              ').slice(0, 14) + ' +' + c.bonus +
+          '  (rows ' + Math.floor(lo / 10) + '-' + Math.floor(hi / 10) +
+          ', cols ' + (lo % 10) + '-' + (hi % 10) + ')');
+      }
+    }
+  }
+
+  function beginGame(g) {
+    if (g.auto) setStatus(g, 'Auto mode: red, blue, orange and green are all bots.', false);
+    else setStatus(g, 'You lead the red nation - conquer everyone else!', false);
+    printContinentKey(g);
+    if (g.auto) g.phase = 'bots';
+    else runUntilPlayer(g);
+  }
+
+  // Headless helper: play a whole all-bot game. Returns the winner index, or
+  // -1 if maxTurns ran out first.
+  function playToEnd(g, maxTurns) {
+    maxTurns = maxTurns || 5000;
+    while (!g.over && g.turnCount < maxTurns) stepTurn(g);
+    return g.over ? g.result.winner : -1;
+  }
+
+  // ---- player flow --------------------------------------------------------
+  function startPlayerTurn(g) {
+    g.pool = calculateReinforcements(g, 0);
+    g.attackLocked = false;
+    setStatus(g, 'Your turn. ' + g.pool + ' reinforcements have arrived' +
+      continentBonusMessage(g, 0) + '.', false);
+    promptReinforce(g);
+  }
+
+  function promptReinforce(g) {
+    g.phase = 'reinforce';
+    g.sel = null;
+    g.picker = null;
+    setStatus(g, g.pool + ' reinforcement(s) left - click a territory to place some.');
+  }
+
+  function promptActions(g) {
+    g.phase = 'actions';
+    g.sel = null;
+    g.picker = null;
+    setStatus(g, 'Choose an action below  (a = attack, f = fortify, e = end turn).');
+  }
+
+  function canAttack(g) { return g.phase === 'actions' && !g.attackLocked; }
+
+  function pressAttack(g) {
+    if (!canAttack(g)) return false;
+    g.phase = 'attackFrom';
+    setStatus(g, 'Click which territory you want to attack with.');
+    return true;
+  }
+
+  function pressFortify(g) {
+    if (g.phase !== 'actions') return false;
+    g.attackLocked = true;           // no attacking after fortifying, even if cancelled
+    g.phase = 'fortifyFrom';
+    setStatus(g, 'Click the territory you want to move troops FROM.');
+    return true;
+  }
+
+  function pressEndTurn(g) {
+    if (g.phase !== 'actions') return false;
+    g.phase = 'bots';
+    g.sel = null;
+    runUntilPlayer(g);
+    return true;
+  }
+
+  function clickTile(g, t) {
+    if (g.over || !isValidTerritory(t)) return;
+    const mine = g.owner[t] === 0;
+    switch (g.phase) {
+      case 'reinforce':
+        if (mine) {
+          if (g.pool > 1) {
+            openPicker(g, {
+              purpose: 'reinforce', tile: t, min: 1, max: g.pool, def: g.pool,
+              prompt: 'How many of your ' + g.pool + ' reinforcements go to ' + t + '?',
+            });
+          } else {
+            finishReinforce(g, t, 1);
+          }
+        } else {
+          setStatus(g, "You can't place troops there.");
+          promptReinforce(g);
+        }
+        break;
+      case 'attackFrom':
+        if (mine) {
+          if (g.troops[t] > 1) {
+            g.sel = t;
+            g.phase = 'attackTo';
+            setStatus(g, 'Now click the territory you want to attack.');
+          } else {
+            setStatus(g, 'That territory only has 1 troop.');
+            promptActions(g);
+          }
+        } else {
+          setStatus(g, "That's not your territory.");
+          promptActions(g);
+        }
+        break;
+      case 'attackTo': {
+        const from = g.sel;
+        if (!adjacent(from, t)) {
+          setStatus(g, 'You can only attack adjacent territories.');
+          promptActions(g);
+        } else if (g.owner[t] >= 1) {
+          playerAttack(g, from, t);
+        } else {
+          setStatus(g, "You can't attack there.");
+          promptActions(g);
+        }
+        break;
+      }
+      case 'fortifyFrom':
+        if (mine && g.troops[t] > 1) {
+          g.sel = t;
+          g.phase = 'fortifyTo';
+          setStatus(g, 'Click the territory you want to move troops TO.');
+        } else if (mine) {
+          setStatus(g, 'You need more than 1 troop to move from here.');
+        } else {
+          setStatus(g, "That's not your territory.");
+        }
+        break;
+      case 'fortifyTo': {
+        const from = g.sel;
+        if (!mine || t === from) {
+          setStatus(g, 'Pick a different territory of yours to move to.');
+        } else if (!connected(g, 0, from, t)) {
+          setStatus(g, 'Those territories are not connected.');
+        } else {
+          const maxMove = g.troops[from] - 1;
+          if (maxMove < 1) {
+            setStatus(g, "You can't move any troops.");
+          } else if (maxMove > 1) {
+            openPicker(g, {
+              purpose: 'fortify', from: from, to: t, min: 1, max: maxMove, def: maxMove,
+              prompt: 'How many troops move ' + from + ' -> ' + t + '?',
+            });
+          } else {
+            finishFortify(g, from, t, 1);
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  function playerAttack(g, from, to) {
+    const res = fightBattle(g, from, to);
+    if (!res.ok) { promptActions(g); return; }
+    if (res.conquered) {
+      const maxMove = res.attacking > 1 ? res.attacking - 1 : 1;
+      if (maxMove > 1) {
+        openPicker(g, {
+          purpose: 'conquest', min: 1, max: maxMove, def: maxMove,
+          prompt: 'How many troops move into ' + to + '?',
+        });
+      } else {
+        finishConquest(g, 1);
+      }
+      return;
+    }
+    checkVictory(g);
+    if (!g.over) promptActions(g);
+  }
+
+  function finishReinforce(g, tile, amount) {
+    amount = Math.max(1, Math.min(amount, g.pool));
+    g.troops[tile] += amount;
+    g.pool -= amount;
+    setStatus(g, 'Placed ' + amount + ' troop(s) on ' + tile + '.');
+    if (g.pool <= 0) promptActions(g); else promptReinforce(g);
+  }
+
+  function finishFortify(g, from, to, amount) {
+    g.troops[from] -= amount;
+    g.troops[to] += amount;
+    setStatus(g, 'Moved ' + amount + ' troop(s) from ' + from + ' to ' + to + '.');
+    promptActions(g);
+  }
+
+  // ---- number picker ------------------------------------------------------
+  function clampPicker(p, v) { return Math.max(p.min, Math.min(v, p.max)); }
+
+  function openPicker(g, spec) {
+    g.picker = {
+      purpose: spec.purpose, prompt: spec.prompt, min: spec.min, max: spec.max,
+      value: Math.max(spec.min, Math.min(spec.def, spec.max)), typed: '',
+      tile: spec.tile, from: spec.from, to: spec.to,
+    };
+    g.phase = 'picker';
+    pickerStatus(g);
+  }
+
+  function pickerStatus(g) {
+    setStatus(g, g.picker.prompt + ' - click, or type a number and press Enter.', false);
+  }
+
+  function pickerDigit(g, digit) {
+    const p = g.picker;
+    if (!p) return;
+    if (p.typed.length < 4) p.typed = (p.typed + digit).replace(/^0+/, '');
+    pickerStatus(g);
+  }
+
+  function pickerBackspace(g) {
+    const p = g.picker;
+    if (!p) return;
+    p.typed = p.typed.slice(0, -1);
+    pickerStatus(g);
+  }
+
+  function pickerClearTyped(g) {
+    const p = g.picker;
+    if (!p) return;
+    p.typed = '';
+    pickerStatus(g);
+  }
+
+  function pickerStep(g, delta) {
+    const p = g.picker;
+    if (!p) return;
+    const base = p.typed ? parseInt(p.typed, 10) : p.value;
+    p.typed = '';
+    p.value = clampPicker(p, base + delta);
+    pickerStatus(g);
+  }
+
+  function pickerSubmit(g) {
+    const p = g.picker;
+    if (!p) return;
+    let value;
+    if (p.typed) {
+      value = parseInt(p.typed, 10);
+      if (value < p.min || value > p.max) {
+        p.typed = '';
+        setStatus(g, 'Enter a number from ' + p.min + ' to ' + p.max + '.', false);
+        return;
+      }
+    } else {
+      value = p.value;
+    }
+    pickerConfirm(g, value);
+  }
+
+  function pickerConfirm(g, amount) {
+    const p = g.picker;
+    if (!p) return;
+    amount = clampPicker(p, amount);
+    g.picker = null;
+    if (p.purpose === 'conquest') finishConquest(g, amount);
+    else if (p.purpose === 'fortify') finishFortify(g, p.from, p.to, amount);
+    else if (p.purpose === 'reinforce') finishReinforce(g, p.tile, amount);
+  }
+
+  // ---- cancel / escape ----------------------------------------------------
+  function canCancel(g) {
+    if (g.over) return false;
+    if (g.phase === 'picker') return g.picker.purpose !== 'conquest';
+    return g.phase === 'attackFrom' || g.phase === 'attackTo' ||
+      g.phase === 'fortifyFrom' || g.phase === 'fortifyTo';
+  }
+
+  // Go back one step. Attack/fortify target -> source -> action buttons;
+  // reinforce picker -> choose another tile; fortify picker -> fortify target.
+  function cancel(g) {
+    if (!canCancel(g)) return false;
+    switch (g.phase) {
+      case 'attackFrom': case 'fortifyFrom':
+        promptActions(g);
+        break;
+      case 'attackTo':
+        g.sel = null; g.phase = 'attackFrom';
+        setStatus(g, 'Click which territory you want to attack with.');
+        break;
+      case 'fortifyTo':
+        g.sel = null; g.phase = 'fortifyFrom';
+        setStatus(g, 'Click the territory you want to move troops FROM.');
+        break;
+      case 'picker': {
+        const p = g.picker;
+        g.picker = null;
+        if (p.purpose === 'reinforce') {
+          promptReinforce(g);
+        } else {                       // fortify
+          g.phase = 'fortifyTo';
+          g.sel = p.from;
+          setStatus(g, 'Click the territory you want to move troops TO.');
+        }
+        break;
+      }
+      default: break;
+    }
+    return true;
+  }
+
+  // Escape: in a picker, clear typed digits first, then cancel.
+  function escapeKey(g) {
+    if (g.phase === 'picker' && g.picker.typed) { pickerClearTyped(g); return true; }
+    return cancel(g);
+  }
+
+  const NineGame = {
+    NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
+    ALL_TILES: ALL_TILES, SPACE: SPACE,
+    isValidTerritory: isValidTerritory, mulberry32: mulberry32,
+    createGame: createGame, beginGame: beginGame,
+    ownedContinents: ownedContinents, continentBonusFor: continentBonusFor,
+    continentBonusMessage: continentBonusMessage,
+    calculateReinforcements: calculateReinforcements, totalTroops: totalTroops,
+    connected: connected, adjacent: adjacent, attackTargets: attackTargets,
+    setStatus: setStatus, fightBattle: fightBattle, finishConquest: finishConquest,
+    checkVictory: checkVictory, setBotRunner: setBotRunner,
+    stepTurn: stepTurn, runUntilPlayer: runUntilPlayer, playToEnd: playToEnd,
+    startPlayerTurn: startPlayerTurn, canAttack: canAttack,
+    pressAttack: pressAttack, pressFortify: pressFortify, pressEndTurn: pressEndTurn,
+    clickTile: clickTile,
+    pickerDigit: pickerDigit, pickerBackspace: pickerBackspace,
+    pickerClearTyped: pickerClearTyped, pickerStep: pickerStep,
+    pickerSubmit: pickerSubmit, pickerConfirm: pickerConfirm,
+    canCancel: canCancel, cancel: cancel, escapeKey: escapeKey,
+  };
+
+  if (typeof window !== 'undefined') root.NineGame = NineGame;
+  if (typeof module !== 'undefined' && module.exports) module.exports = NineGame;
+})(typeof window !== 'undefined' ? window : globalThis);

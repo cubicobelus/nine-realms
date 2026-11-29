@@ -1,0 +1,10 @@
+{
+  "name": "nine-realms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Four-nation territory-conquest strategy game for the browser",
+  "scripts": {
+    "test": "node --test",
+    "bench": "node tools/bench.js expert hard 200 1"
+  }
+}

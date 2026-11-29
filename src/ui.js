@@ -1,0 +1,281 @@
+/* Nine Realms - drawing and input only. All rules live in game.js. */
+(function () {
+  'use strict';
+
+  const Game = window.NineGame;
+  const T = 56;                                   // tile size on the 1120x840 stage
+  const NATION_TEXT = ['#d62d2d', '#2d55d6', '#d98200', '#2a9a3a'];
+  const NATION_CSS = ['red', 'blue', 'orange', 'green'];
+  const MODES = [
+    ['Easy', 'easy', '#d9f2d9'], ['Medium', 'medium', '#fdf0cd'],
+    ['Hard', 'hard', '#f7d6d6'], ['Expert', 'expert', '#e8d6f7'],
+    ['Auto: 4 bots', 'auto', '#dfe6f0'],
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage'), statusEl = $('status'), boardEl = $('board');
+  const nationsEl = $('nations'), legendEl = $('legend'), modesEl = $('modes');
+  const barEl = $('bar'), seedEl = $('seed');
+
+  // ---- seed ---------------------------------------------------------------
+  function readSeed() {
+    const raw = new URLSearchParams(location.search).get('seed');
+    if (raw !== null && /^\d+$/.test(raw)) return Number(raw) >>> 0;
+    return Math.floor(Math.random() * 4294967296);
+  }
+  const seed = readSeed();
+  seedEl.textContent = 'seed ' + seed;
+
+  // ---- state --------------------------------------------------------------
+  let g = null;                  // null until a mode is picked
+  let paused = false;
+  let delayMs = 350;
+  let timer = null;
+
+  // ---- fit the stage into the window -------------------------------------
+  function fit() {
+    const s = Math.min(window.innerWidth / 1120, window.innerHeight / 840, 1);
+    stage.style.transform = 'scale(' + s + ')';
+    stage.style.left = Math.max(0, (window.innerWidth - 1120 * s) / 2) + 'px';
+    stage.style.top = Math.max(0, (window.innerHeight - 840 * s) / 2) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // ---- static board -------------------------------------------------------
+  const tileEls = {};
+  function el(tag, cls, parent) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function place(e, x, y) { e.style.left = x + 'px'; e.style.top = y + 'px'; }
+
+  for (let i = 1; i <= 9; i++) {
+    const left = el('div', 'axis', boardEl);          // 10, 20, ... 90
+    place(left, 0, (10 - i) * T);
+    left.textContent = String(i * 10);
+    const top = el('div', 'axis', boardEl);           // 01 ... 09
+    place(top, i * T, 0);
+    top.textContent = '0' + i;
+  }
+  for (const id of Game.ALL_TILES) {
+    const e = el('div', 'tile blank', boardEl);
+    place(e, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
+    e.dataset.id = String(id);
+    tileEls[id] = e;
+  }
+  const contLayer = el('div', '', boardEl);
+  for (const c of Game.CONTINENTS) {
+    const e = el('div', 'cont', contLayer);
+    place(e, T * (1 + 3 * c.colBlock), T * (1 + 3 * (2 - c.rowBlock)));
+    e.style.borderColor = c.color;
+  }
+  const hlLayer = el('div', '', boardEl);
+
+  boardEl.addEventListener('click', function (ev) {
+    const t = ev.target.closest('.tile');
+    if (!t || !g || g.auto) return;
+    Game.clickTile(g, Number(t.dataset.id));
+    render();
+  });
+
+  // ---- buttons ------------------------------------------------------------
+  function makeButton(label, bg, width, handler, cls) {
+    const b = el('button', cls || '');
+    b.textContent = label;
+    b.style.background = bg;
+    if (width) b.style.width = width + 'px';
+    if (handler) b.addEventListener('click', function () { handler(); render(); });
+    return b;
+  }
+
+  function newGame() { location.href = location.href.split('#')[0].split('?')[0]; }
+
+  function startGame(mode) {
+    g = Game.createGame({
+      seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
+      log: function (m) { console.log(m); },
+    });
+    Game.beginGame(g);
+    if (g.auto) schedule();
+    render();
+  }
+
+  // ---- auto mode timer ----------------------------------------------------
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(autoStep, delayMs);
+  }
+  function autoStep() {
+    if (!g || g.over || paused) return;
+    Game.stepTurn(g);
+    render();
+    if (!g.over) schedule();
+  }
+
+  function autoRow() {
+    const row = el('div', 'row');
+    row.appendChild(makeButton(paused ? 'Resume' : 'Pause', '#d9e6f7', 130, function () {
+      paused = !paused;
+      if (!paused) schedule(); else clearTimeout(timer);
+    }));
+    row.appendChild(makeButton('Faster', '#e8f0e8', 110, function () { delayMs = Math.max(50, Math.floor(delayMs / 2)); }));
+    row.appendChild(makeButton('Slower', '#e8f0e8', 110, function () { delayMs = Math.min(2000, delayMs * 2); }));
+    return [row];
+  }
+
+  function pickerRows() {
+    const p = g.picker;
+    const rows = [];
+    const r1 = el('div', 'row');
+    const span = p.max - p.min + 1;
+    if (span <= 10) {
+      for (let n = p.min; n <= p.max; n++) {
+        r1.appendChild(makeButton(String(n), '#e8f0e8', 40, function () { Game.pickerConfirm(g, n); }, 'num'));
+      }
+    } else {
+      r1.appendChild(makeButton('-10', '#eeeeee', 52, function () { Game.pickerStep(g, -10); }));
+      r1.appendChild(makeButton('-1', '#eeeeee', 44, function () { Game.pickerStep(g, -1); }));
+      r1.appendChild(makeButton('+1', '#eeeeee', 44, function () { Game.pickerStep(g, 1); }));
+      r1.appendChild(makeButton('+10', '#eeeeee', 52, function () { Game.pickerStep(g, 10); }));
+    }
+    rows.push(r1);
+    const r2 = el('div', 'row');
+    r2.appendChild(makeButton(p.typed ? p.typed : String(p.value), p.typed ? '#fffbe6' : '#ffffff', 96, null, 'val'));
+    r2.appendChild(makeButton('All', '#e8f0e8', 62, function () { Game.pickerConfirm(g, p.max); }));
+    r2.appendChild(makeButton('Confirm', '#d9e6f7', 100, function () { Game.pickerSubmit(g); }));
+    r2.appendChild(makeButton('Clear', '#eeeeee', 88, function () { Game.pickerClearTyped(g); }));
+    if (Game.canCancel(g)) r2.appendChild(makeButton('Cancel', '#f7d6d6', 88, function () { Game.cancel(g); }));
+    rows.push(r2);
+    return rows;
+  }
+
+  function actionRows() {
+    const row = el('div', 'row');
+    if (g.phase === 'actions') {
+      if (!g.attackLocked) {
+        row.appendChild(makeButton('Attack (a)', '#f7d6d6', 150, function () { Game.pressAttack(g); }));
+        row.appendChild(makeButton('Fortify (f)', '#d9e6f7', 150, function () { Game.pressFortify(g); }));
+      } else {
+        row.appendChild(makeButton('Fortify Again (f)', '#d9e6f7', 200, function () { Game.pressFortify(g); }));
+      }
+      row.appendChild(makeButton('End Turn (e)', '#e6e6e6', 155, function () { Game.pressEndTurn(g); }));
+    } else if (Game.canCancel(g)) {
+      row.appendChild(makeButton('Cancel', '#f7d6d6', 110, function () { Game.cancel(g); }));
+    }
+    return row.children.length ? [row] : [];
+  }
+
+  function renderBar() {
+    barEl.textContent = '';
+    let rows = [];
+    if (g && g.over) {
+      const row = el('div', 'row');
+      row.appendChild(makeButton('New game', '#d9e6f7', 160, newGame));
+      rows = [row];
+    } else if (g && g.auto) rows = autoRow();
+    else if (g && g.phase === 'picker') rows = pickerRows();
+    else if (g) rows = actionRows();
+    for (const r of rows) barEl.appendChild(r);
+  }
+
+  // ---- drawing ------------------------------------------------------------
+  function renderTiles() {
+    const targets = g && g.phase === 'attackTo' ? Game.attackTargets(g) : [];
+    let src = null;
+    if (g) {
+      if (g.sel !== null && g.phase !== 'attackFrom' && g.phase !== 'fortifyFrom') src = g.sel;
+      else if (g.pendingConquest) src = g.pendingConquest.from;
+    }
+    hlLayer.textContent = '';
+    for (const id of Game.ALL_TILES) {
+      const e = tileEls[id];
+      if (!g) { e.className = 'tile blank'; e.textContent = ''; continue; }
+      let o = g.owner[id];
+      if (g.pendingConquest && id === g.pendingConquest.to) o = g.pendingConquest.attacker;
+      let cls = 'tile ' + (o >= 0 ? 'r' + o : 'space');
+      if (id === src) cls += ' src';
+      e.className = cls;
+      e.textContent = o >= 0 ? String(g.troops[id]) : '';
+    }
+    for (const id of targets) {
+      const h = el('div', 'hl', hlLayer);
+      place(h, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
+    }
+  }
+
+  function renderPanel() {
+    nationsEl.textContent = '';
+    legendEl.textContent = '';
+    modesEl.textContent = '';
+    if (!g) {
+      const info = el('div', 'info', modesEl);
+      info.textContent = 'Pick a mode to begin.';
+      for (const m of MODES) {
+        modesEl.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
+      }
+      return;
+    }
+    for (let n = 0; n < 4; n++) {
+      const d = el('div', 'nation', nationsEl);
+      d.style.color = g.current === n && !g.over ? NATION_TEXT[n] : '#000';
+      const name = Game.NAMES[n];
+      const gain = g.states[n].length ? Game.calculateReinforcements(g, n) : 0;
+      el('div', 'l1', d).textContent = name + ' Troops: ' + Game.totalTroops(g, n);
+      el('div', 'l1', d).textContent = name + ' Territories: ' + g.states[n].length;
+      el('div', 'l3', d).textContent = '+' + gain + ' per turn';
+    }
+
+    const ownerOf = {};
+    for (let n = 0; n < 4; n++) for (const c of Game.ownedContinents(g, n)) ownerOf[c.name] = n;
+    el('div', 'title', legendEl).textContent = 'Continents';
+    const grid = el('div', 'grid', legendEl);
+    for (const c of Game.CONTINENTS) {
+      const cell = el('div', 'cell', grid);
+      place(cell, c.colBlock * 50, (2 - c.rowBlock) * 50);
+      cell.style.borderColor = c.color;
+      cell.title = c.name;
+      const own = ownerOf[c.name];
+      cell.style.background = own === undefined ? '#fff' : NATION_CSS[own];
+      cell.style.color = own === undefined ? '#000' : '#fff';
+      cell.textContent = '+' + c.bonus;
+    }
+  }
+
+  function render() {
+    statusEl.textContent = '';
+    const lines = g ? g.statusLines : ['Pick a mode to begin.'];
+    for (const l of lines) el('div', '', statusEl).textContent = l;
+    renderTiles();
+    renderPanel();
+    renderBar();
+  }
+
+  // ---- keyboard -----------------------------------------------------------
+  document.addEventListener('keydown', function (ev) {
+    if (!g || g.auto || g.over || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const k = ev.key;
+    let handled = false;
+    if (g.phase === 'picker') {
+      if (/^[0-9]$/.test(k)) { Game.pickerDigit(g, k); handled = true; }
+      else if (k === 'Backspace') { Game.pickerBackspace(g); handled = true; }
+      else if (k === 'Enter') { Game.pickerSubmit(g); handled = true; }
+      else if (k === 'Escape') { Game.escapeKey(g); handled = true; }
+    } else if (k === 'Escape') {
+      handled = Game.escapeKey(g);
+    } else if (g.phase === 'actions') {
+      const lower = k.toLowerCase();
+      if (lower === 'a') handled = Game.pressAttack(g);
+      else if (lower === 'f') handled = Game.pressFortify(g);
+      else if (lower === 'e') handled = Game.pressEndTurn(g);
+    }
+    if (handled) { ev.preventDefault(); render(); }
+  });
+
+  // Test hook: lets automated checks read the live game.
+  window.nineRealmsDebug = function () { return g; };
+
+  render();
+})();
