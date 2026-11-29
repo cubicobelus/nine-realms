@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Game = require('../src/game.js');
 const Bots = require('../src/bots.js');
+const Search = require('../src/search.js');
 
 // ---- helpers --------------------------------------------------------------
 function blankGame(seed) {
@@ -243,6 +244,9 @@ test('B-1: game over locks the board and the buttons', () => {
   assert.match(g.statusLines[0], /YOU WIN/);
 });
 
+// recorded from the one-pass Expert before the search existed (bench: 556 wins in 2000 solo games vs expert1, seed 5001)
+const EXPERT2_SIGNATURE = [[2, 50, 7152], [1, 70, 5962], [2, 42, 5194]];
+
 // ---- bots --------------------------------------------------------------------
 test('headless Auto game (4 expert bots) finishes with one winner', () => {
   const g = Game.createGame({ seed: 12345, auto: true });
@@ -371,7 +375,7 @@ test('Expert with every switch off plays exactly like expert1', () => {
   try {
     for (const k of ['table', 'exposure', 'timing', 'choke']) o[k] = false;
     for (const seed of [3, 4, 5]) {
-      const a = Game.createGame({ seed: seed, auto: true, levels: ['expert', 'expert1', 'expert', 'expert1'] });
+      const a = Game.createGame({ seed: seed, auto: true, levels: ['expert2', 'expert1', 'expert2', 'expert1'] });
       const b = Game.createGame({ seed: seed, auto: true, levels: ['expert1', 'expert1', 'expert1', 'expert1'] });
       assert.equal(Game.playToEnd(a, 3000), Game.playToEnd(b, 3000));
       assert.equal(a.turnCount, b.turnCount);
@@ -380,9 +384,9 @@ test('Expert with every switch off plays exactly like expert1', () => {
   } finally { Object.assign(o, saved); }
 });
 
-test('new Expert is deterministic for a seed', () => {
+test('expert2 is deterministic for a seed', () => {
   const run = () => {
-    const g = Game.createGame({ seed: 21, auto: true, levels: ['expert', 'expert', 'hard', 'expert1'] });
+    const g = Game.createGame({ seed: 21, auto: true, levels: ['expert2', 'expert2', 'hard', 'expert1'] });
     const w = Game.playToEnd(g, 3000);
     return [w, g.turnCount, Array.from(g.troops), Array.from(g.owner)];
   };
@@ -397,4 +401,83 @@ test('hunter and expert1 play a full game but are not offered in the UI', () => 
   const ui = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/ui.js'), 'utf8');
   const modes = ui.slice(ui.indexOf('const MODES'), ui.indexOf('];', ui.indexOf('const MODES')));
   for (const hidden of ['hunter', 'expert1', 'sweeper']) assert.ok(!modes.includes(hidden), hidden);
+});
+
+// ---- search Expert --------------------------------------------------------------
+function withSearch(opts, fn) {
+  const o = Search.SEARCH_OPTS, saved = Object.assign({}, o);
+  Object.assign(o, { timeMs: 0 }, opts);
+  try { return fn(); } finally { Object.assign(o, saved); }
+}
+
+test('expert2 (frozen one-pass Expert) plays the same fixed games as before', () => {
+  const sig = [];
+  for (const seed of [11, 12, 13]) {
+    const g = Game.createGame({ seed: seed, auto: true, levels: ['expert2', 'expert1', 'expert2', 'hard'] });
+    const w = Game.playToEnd(g, 3000);
+    sig.push([w, g.turnCount, Array.from(g.troops).reduce((a, b, i) => a + b * (i + 1), 0)]);
+  }
+  assert.deepEqual(sig, EXPERT2_SIGNATURE);
+});
+
+test('expert2 ignores the search and equals Expert with the search unloaded', () => {
+  const run = (levels) => {
+    const g = Game.createGame({ seed: 14, auto: true, levels: levels });
+    return [Game.playToEnd(g, 3000), g.turnCount, Array.from(g.troops)];
+  };
+  const saved = Bots.searchHook;
+  const a = run(['expert2', 'expert2', 'hard', 'expert1']);
+  Bots.searchHook = null;
+  const b = run(['expert', 'expert', 'hard', 'expert1']);
+  Bots.searchHook = saved;
+  assert.deepEqual(a, b);
+});
+
+test('cloneGame copies the rules state and playing the copy leaves the real game alone', () => {
+  const g = Game.createGame({ seed: 31, auto: true, levels: ['expert2', 'hard', 'hard', 'hard'] });
+  for (let i = 0; i < 6; i++) Game.stepTurn(g);
+  const before = JSON.stringify([Array.from(g.owner), g.troops, g.states, g.current, g.turnCount, g.seed]);
+  const events = g.events.length, rngProbe = Game.mulberry32(g.seed);
+  const c = Game.cloneGame(g, 99);
+  assert.deepEqual(Array.from(c.owner), Array.from(g.owner));
+  assert.deepEqual(c.troops, g.troops);
+  assert.deepEqual(c.states, g.states);
+  c.levels = ['rollout', 'rollout', 'rollout', 'rollout'];
+  for (let i = 0; i < 12; i++) Game.stepTurn(c);
+  assert.equal(c.events.length, 0, 'copy keeps no events');
+  assert.notDeepEqual(c.troops, g.troops);
+  const after = JSON.stringify([Array.from(g.owner), g.troops, g.states, g.current, g.turnCount, g.seed]);
+  assert.equal(after, before);
+  assert.equal(g.events.length, events);
+  void rngProbe;
+});
+
+test('search Expert is deterministic for a seed', () => {
+  const run = () => withSearch({ plans: 6, rollouts: 4, depth: 4 }, () => {
+    const g = Game.createGame({ seed: 41, auto: true, levels: ['expert', 'expert2', 'hard', 'expert2'] });
+    const w = Game.playToEnd(g, 3000);
+    return [w, g.turnCount, Array.from(g.troops), Array.from(g.owner)];
+  });
+  assert.deepEqual(run(), run());
+});
+
+test('search never changes the real game outside the chosen plan (first plan = expert2 turn)', () => {
+  const g = Game.createGame({ seed: 51, auto: true, levels: ['expert', 'expert', 'expert', 'expert'] });
+  const plans = Search.buildPlans(g, 0, 40);
+  assert.ok(plans.length > 1);
+  const a = Game.cloneGame(g, 7), b = Game.cloneGame(g, 7);
+  a.levels = ['expert2', 'expert2', 'expert2', 'expert2'];
+  Bots.internals.botTurnAs(a, 0, 'expert2');
+  Search.applyPlan(b, 0, plans[0]);
+  assert.deepEqual(a.troops, b.troops);
+  assert.deepEqual(Array.from(a.owner), Array.from(b.owner));
+});
+
+test('a full game with 4 search Experts finishes', () => {
+  withSearch({ plans: 6, rollouts: 3, depth: 4 }, () => {
+    const g = Game.createGame({ seed: 61, auto: true });
+    const w = Game.playToEnd(g, 4000);
+    assert.ok(w >= 0);
+    assert.deepEqual([0, 1, 2, 3].filter((n) => g.states[n].length > 0), [w]);
+  });
 });

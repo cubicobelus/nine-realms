@@ -151,6 +151,35 @@
     return g;
   }
 
+  /* Fast copy for look-ahead search: only what the rules need, its own RNG
+   * stream (seeded by `seed`), no events, no log, no status text. The copy is
+   * an all-bot game (auto) so a human seat plays out like any other. */
+  function cloneGame(g, seed) {
+    seed = seed >>> 0;
+    const rng = mulberry32(seed);
+    const c = {
+      seed: seed,
+      rng: rng,
+      rand: function () { return rng(); },
+      randInt: function (a, b) { return a + Math.floor(rng() * (b - a + 1)); },
+      choice: function (arr) { return arr[Math.floor(rng() * arr.length)]; },
+      log: noop, onEvent: null, events: [], emit: noop,
+      quiet: true,
+      auto: true,
+      level: g.level, levels: g.levels,
+      owner: g.owner.slice(),
+      troops: g.troops.slice(),
+      states: [g.states[0].slice(), g.states[1].slice(), g.states[2].slice(), g.states[3].slice()],
+      current: g.current, turnCount: g.turnCount,
+      phase: 'bots', sel: null, pool: 0, attackLocked: false, picker: null,
+      pendingConquest: null, over: g.over, result: g.result, statusLines: [],
+    };
+    if (g.xSkips) c.xSkips = g.xSkips.slice();
+    if (g.hSkips) c.hSkips = g.hSkips.slice();
+    return c;
+  }
+  function noop() {}
+
   // ---- queries ------------------------------------------------------------
   function ownedContinents(g, n) {
     const out = [];
@@ -218,6 +247,7 @@
 
   // ---- status text --------------------------------------------------------
   function setStatus(g, message, keepHistory) {
+    if (g.quiet) return;
     if (keepHistory === undefined) keepHistory = true;
     g.log(message);
     if (keepHistory) {
@@ -260,12 +290,14 @@
     }
     g.troops[from] = attacking;
     g.troops[to] = Math.max(defending, 0);
-    g.log(NAMES[a] + ' lost ' + attackLosses + ' troop(s)');
-    g.log(NAMES[d] + ' lost ' + defendLosses + ' troop(s)');
-    g.emit({ type: 'attack', nation: a, defender: d, from: from, to: to,
-             lost: attackLosses, conquered: defending <= 0 });
+    if (!g.quiet) {
+      g.log(NAMES[a] + ' lost ' + attackLosses + ' troop(s)');
+      g.log(NAMES[d] + ' lost ' + defendLosses + ' troop(s)');
+      g.emit({ type: 'attack', nation: a, defender: d, from: from, to: to,
+               lost: attackLosses, conquered: defending <= 0 });
+    }
     if (defending <= 0) {
-      g.log(NAMES[a] + ' conquered ' + to + ' from ' + NAMES[d] + '!');
+      if (!g.quiet) g.log(NAMES[a] + ' conquered ' + to + ' from ' + NAMES[d] + '!');
       g.pendingConquest = { from: from, to: to, attacker: a, defender: d, attacking: attacking };
       return { ok: true, conquered: true, attacking: attacking };
     }
@@ -283,8 +315,10 @@
     const list = g.states[c.defender];
     list.splice(list.indexOf(c.to), 1);
     if (list.length === 0) {
-      g.log(NAMES[c.defender] + ' player has been eliminated!');
-      g.emit({ type: 'eliminate', nation: c.attacker, defender: c.defender });
+      if (!g.quiet) {
+        g.log(NAMES[c.defender] + ' player has been eliminated!');
+        g.emit({ type: 'eliminate', nation: c.attacker, defender: c.defender });
+      }
     }
     checkVictory(g);
     if (!g.over && !g.auto && g.current === 0) promptActions(g);
@@ -672,7 +706,7 @@
     NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
     ALL_TILES: ALL_TILES, SPACE: SPACE,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
-    createGame: createGame, beginGame: beginGame,
+    createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
     ownedContinents: ownedContinents, continentBonusFor: continentBonusFor,
     continentBonusMessage: continentBonusMessage,
     calculateReinforcements: calculateReinforcements, totalTroops: totalTroops,

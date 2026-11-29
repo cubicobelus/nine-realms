@@ -24,6 +24,7 @@ Dice: attacker rolls up to 3 (leaving one troop behind), defender up to 2, ties 
 - Medium: attacks when it has more than 1.5x the defender, otherwise random; fortifies interior stacks to its most exposed front tile.
 - Hard: scores every attack with exact dice odds and continent value, places reinforcements where pressure is highest.
 - Expert: hard plus a look ahead at the reply it invites, and it weighs targets by how strong each nation is (troops plus income), going after the leader and finishing off nearly dead nations.
+  On top of that it plans each turn by look-ahead: it tries about a dozen whole-turn plans (where to put reinforcements, whom to attack) on copies of the game, plays each forward two rounds with random dice, and plays the plan with the best average result (`src/search.js`, about 100 ms a turn). The earlier one-pass Expert is kept as the bench level `expert2`.
 
 Bot moves are printed to the browser console.
 
@@ -33,6 +34,7 @@ Needs Node 20+; there are no dependencies.
 
     node --test
     node tools/bench.js expert hard 200 1
+    node tools/bench.js --solo expert expert2 1000 1 --jobs 8
 
 `bench.js <levelA> <levelB> <games> [seed]` plays headless bot games. Seats rotate: on even games A holds red and orange and B holds blue and green, on odd games they swap. It prints wins per level.
 

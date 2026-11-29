@@ -350,7 +350,7 @@
     if (!res.ok) return;
     if (res.conquered) {
       const moved = decideBotConquestTroops(g, n, from, to, res.attacking, g.levels[n]);
-      g.log('Bot moves ' + moved + ' troops to ' + to + '.');
+      if (!g.quiet) g.log('Bot moves ' + moved + ' troops to ' + to + '.');
       Game.finishConquest(g, moved);
     } else {
       Game.checkVictory(g);
@@ -736,7 +736,8 @@
     return deficit > supply;
   }
 
-  function attackExpert(g, n) {
+  // allow(enemyTile) optionally limits which tiles may be attacked (search plans).
+  function attackExpert(g, n, allow) {
     const O = EXPERT_OPTS;
     if (!g.xSkips) g.xSkips = [0, 0, 0, 0];
     let attackedThisTurn = false;
@@ -748,6 +749,7 @@
         for (const d of DIRS) {
           const enemy = from + d;
           if (!isEnemyTile(g, n, enemy)) continue;
+          if (allow && !allow(enemy)) continue;
           const score = scoreExpertAttack(g, n, from, enemy, ctx);
           if (score === null) continue;
           if (O.timing && !reach && attackWinProbability(g.troops[from], g.troops[enemy]) >= 0.4 &&
@@ -813,7 +815,7 @@
         if (moveAmt <= 0) continue;
         g.troops[src] -= moveAmt;
         g.troops[tgt] += moveAmt;
-        g.log(NAMES[n] + ' (Expert) moved ' + moveAmt + ' troops ' + src + ' -> ' + tgt);
+        if (!g.quiet) g.log(NAMES[n] + ' (Expert) moved ' + moveAmt + ' troops ' + src + ' -> ' + tgt);
         g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: moveAmt });
         movedAny = true;
         break;
@@ -845,7 +847,7 @@
         const moveAmt = g.troops[src] - 1;
         g.troops[src] -= moveAmt;
         g.troops[dest] += moveAmt;
-        g.log(NAMES[n] + ' (Expert) sent ' + moveAmt + ' idle troops ' + src + ' -> ' + dest);
+        if (!g.quiet) g.log(NAMES[n] + ' (Expert) sent ' + moveAmt + ' idle troops ' + src + ' -> ' + dest);
         g.emit({ type: 'move', nation: n, from: src, to: dest, amount: moveAmt });
         movedAny = true;
         break;
@@ -885,7 +887,7 @@
       const [spare, src] = donors[0];
       g.troops[src] -= spare;
       g.troops[staging] += spare;
-      g.log(NAMES[n] + ' (Expert) massed ' + spare + ' troops ' + src + ' -> ' + staging);
+      if (!g.quiet) g.log(NAMES[n] + ' (Expert) massed ' + spare + ' troops ' + src + ' -> ' + staging);
       g.emit({ type: 'move', nation: n, from: src, to: staging, amount: spare });
     }
   }
@@ -929,14 +931,40 @@
     }
   }
 
+  // Cheap reinforcement choice for look-ahead rollouts: the tile with the
+  // biggest gap between adjacent enemy troops and its own troops.
+  function rolloutSquare(g, n) {
+    let best = -1, bestGap = -1e9;
+    for (const t of g.states[n]) {
+      const adj = totalEnemyTroopsAdjacent(g, t, n);
+      if (adj <= 0) continue;
+      const gap = adj - g.troops[t];
+      if (gap > bestGap || (gap === bestGap && t > best)) { bestGap = gap; best = t; }
+    }
+    return best >= 0 ? best : g.states[n][0];
+  }
+
   // ---- one full bot turn --------------------------------------------------
   function botTurn(g, n) {
-    let level = g.levels[n];
+    const level = g.levels[n];
+    if ((level === 'expert' || level === 'search') && NineBots.searchHook && g.states[n].length > 0) {
+      NineBots.searchHook(g, n);
+      return;
+    }
+    botTurnAs(g, n, level);
+  }
+
+  function botTurnAs(g, n, level) {
     const list = g.states[n];
+    // 'expert' searches when search.js is loaded; 'expert2' is the frozen
+    // one-pass Expert; 'rollout' is the cheap version used inside the search.
+    if (level === 'expert2' || level === 'search') level = 'expert';
     if (list.length > 0) {
       const reinforcements = Game.calculateReinforcements(g, n);
-      const bonusMsg = Game.continentBonusMessage(g, n);
-      if (bonusMsg) g.log(NAMES[n] + bonusMsg);
+      if (!g.quiet) {
+        const bonusMsg = Game.continentBonusMessage(g, n);
+        if (bonusMsg) g.log(NAMES[n] + bonusMsg);
+      }
       if (level === 'sweeper' || level === 'hunter') {
         sweeperReinforce(g, n, reinforcements);
         if (level === 'hunter') hunterAttack(g, n); else sweeperAttack(g, n);
@@ -946,7 +974,8 @@
       }
       if (level === 'expert1') level = 'expert-old';
       let square;
-      if (level === 'expert') {
+      if (level === 'rollout') square = rolloutSquare(g, n);
+      else if (level === 'expert') {
         square = chooseExpertReinforcementSquare(g, n, reinforcements, EXPERT_OPTS.table ? makeTable(g, n) : null);
       } else if (level === 'expert-old') square = chooseExpertReinforcementSquare(g, n, reinforcements);
       else if (level === 'hard') square = chooseHardReinforcementSquare(g, n);
@@ -956,13 +985,13 @@
 
       if (level === 'easy') attackEasy(g, n);
       else if (level === 'medium') attackMedium(g, n);
-      else if (level === 'expert') attackExpert(g, n);
+      else if (level === 'expert' || level === 'rollout') attackExpert(g, n);
       else attackScored(g, n, level === 'expert-old' ? 'expert' : level);
     }
     if (g.over) return;
     if (level === 'easy') fortifyEasy(g, n);
     else if (level === 'medium') fortifyMedium(g, n);
-    else if (level === 'expert') fortifyExpert(g, n);
+    else if (level === 'expert' || level === 'rollout') fortifyExpert(g, n);
     else fortifyHard(g, n);       // hard and the frozen expert1
   }
 
@@ -978,6 +1007,14 @@
     chooseExpertReinforcementSquare: chooseExpertReinforcementSquare,
     fortifyEasy: fortifyEasy, fortifyEasyOnce: fortifyEasyOnce,
     fortifyMedium: fortifyMedium, fortifyHard: fortifyHard,
+    searchHook: null,
+    internals: {
+      makeTable: makeTable, attackExpert: attackExpert, fortifyExpert: fortifyExpert,
+      enemyNeighbors: enemyNeighbors, totalEnemyTroopsAdjacent: totalEnemyTroopsAdjacent,
+      scoreExpertAttack: scoreExpertAttack, isEnemyTile: isEnemyTile,
+      continentValueOfTaking: continentValueOfTaking, wouldCompleteContinent: wouldCompleteContinent,
+      rolloutSquare: rolloutSquare, botTurnAs: botTurnAs, EXPERT_OPTS: EXPERT_OPTS,
+    },
     botTurn: botTurn, EXPERT_OPTS: EXPERT_OPTS, HUNTER_OPTS: HUNTER_OPTS,
   };
 

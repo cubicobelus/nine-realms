@@ -1,81 +1,118 @@
 'use strict';
 /* Bot vs bot benchmark, no browser needed.
  *
- *   node tools/bench.js <levelA> <levelB> <games> [seed]
+ *   node tools/bench.js <levelA> <levelB> <games> [seed] [--jobs N]
  *
  * Levels: easy, medium, hard, expert. Seats rotate every game: on even games
  * levelA holds red+orange and levelB holds blue+green, on odd games they swap.
  * Game i uses map seed (seed + i), so a run is reproducible.
  *
- *   node tools/bench.js --solo <level> <others> <games> [seed]
+ *   node tools/bench.js --solo <level> <others> <games> [seed] [--jobs N]
  *
  * Solo mode: one seat plays <level>, the other three play <others>. The solo
- * seat rotates (game i -> seat i % 4). Also accepts the bench-only level
- * "sweeper", "hunter" and "expert1" (frozen old Expert).
- * Env EXPERT_OPTS (JSON) overrides the new Expert switches.
+ * seat rotates (game i -> seat i % 4). Also accepts the bench-only levels
+ * "sweeper", "hunter", "expert1" (first Expert), "expert2" (the one-pass
+ * Expert before the search) and "search" (the plan search).
+ * --jobs N splits the games over N worker processes; the result is the same
+ * as a single process for the same seed.
+ * Env EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches.
  */
 const Game = require('../src/game.js');
 const Bots = require('../src/bots.js');
-// Optional: EXPERT_OPTS='{"table":true,"strike":0.3}' overrides the Expert switches.
+const Search = require('../src/search.js');
 if (process.env.EXPERT_OPTS) Object.assign(Bots.EXPERT_OPTS, JSON.parse(process.env.EXPERT_OPTS));
-
 if (process.env.HUNTER_OPTS) Object.assign(Bots.HUNTER_OPTS, JSON.parse(process.env.HUNTER_OPTS));
+if (process.env.SEARCH_OPTS) Object.assign(Search.SEARCH_OPTS, JSON.parse(process.env.SEARCH_OPTS));
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
-const BENCH_LEVELS = LEVELS.concat('expert1', 'sweeper', 'hunter');
-if (process.argv[2] === '--solo') {
-  const [, , , solo, others, gArg, sArg] = process.argv;
-  const ok = (l) => BENCH_LEVELS.includes(l);
-  if (!ok(solo) || !ok(others) || !(Number(gArg) > 0)) {
-    console.error('Usage: node tools/bench.js --solo <level> <others> <games> [seed]');
-    process.exit(1);
-  }
-  const n = Number(gArg), sd = sArg === undefined ? 1 : Number(sArg);
-  let w = 0, unf = 0, tt = 0;
-  const t0 = Date.now();
-  for (let i = 0; i < n; i++) {
-    const seat = i % 4;
-    const levels = [0, 1, 2, 3].map((k) => (k === seat ? solo : others));
-    const g = Game.createGame({ seed: sd + i, auto: true, levels: levels });
-    const win = Game.playToEnd(g, 3000);
-    tt += g.turnCount;
-    if (win < 0) unf++; else if (win === seat) w++;
-  }
-  const dec = n - unf;
-  console.log(solo + ' solo vs 3x ' + others + ': ' + w + ' wins, ' +
-    (dec ? (100 * w / dec).toFixed(1) : '0.0') + '% (fair baseline 25.0%)');
-  console.log('unfinished: ' + unf);
-  console.log(n + ' games, seeds ' + sd + '..' + (sd + n - 1) + ', avg ' +
-    (tt / n).toFixed(0) + ' turns, ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
-  process.exit(0);
-}
-const [, , levelA, levelB, gamesArg, seedArg] = process.argv;
-if (!BENCH_LEVELS.includes(levelA) || !BENCH_LEVELS.includes(levelB) || !(Number(gamesArg) > 0)) {
-  console.error('Usage: node tools/bench.js <levelA> <levelB> <games> [seed]');
-  console.error('Levels: ' + LEVELS.join(', '));
+const BENCH_LEVELS = LEVELS.concat('expert1', 'expert2', 'search', 'sweeper', 'hunter');
+const MAX_TURNS = 3000;
+
+let args = process.argv.slice(2);
+let jobs = 1;
+const ji = args.indexOf('--jobs');
+if (ji >= 0) { jobs = Math.max(1, Number(args[ji + 1]) || 1); args.splice(ji, 2); }
+const solo = args[0] === '--solo';
+if (solo) args = args.slice(1);
+const [levelA, levelB, gamesArg, seedArg] = args;
+const ok = (l) => BENCH_LEVELS.includes(l);
+if (!ok(levelA) || !ok(levelB) || !(Number(gamesArg) > 0)) {
+  console.error('Usage: node tools/bench.js [--solo] <levelA> <levelB> <games> [seed] [--jobs N]');
+  console.error('Levels: ' + BENCH_LEVELS.join(', '));
   process.exit(1);
 }
 const games = Number(gamesArg);
 const seed = seedArg === undefined ? 1 : Number(seedArg);
-const MAX_TURNS = 3000;
 
-const wins = { A: 0, B: 0 };
-let unfinished = 0, turns = 0;
-const start = Date.now();
-for (let i = 0; i < games; i++) {
-  const aSeats = i % 2 === 0 ? [0, 2] : [1, 3];
-  const levels = [0, 1, 2, 3].map((n) => (aSeats.includes(n) ? levelA : levelB));
-  const g = Game.createGame({ seed: seed + i, auto: true, levels: levels });
-  const winner = Game.playToEnd(g, MAX_TURNS);
-  turns += g.turnCount;
-  if (winner < 0) unfinished++;
-  else if (aSeats.includes(winner)) wins.A++;
-  else wins.B++;
+// Play games [lo, hi); returns plain counts so partial runs can be added up.
+function run(lo, hi) {
+  const r = { a: 0, b: 0, unf: 0, turns: 0 };
+  for (let i = lo; i < hi; i++) {
+    let seats, levels;
+    if (solo) {
+      const seat = i % 4;
+      seats = [seat];
+      levels = [0, 1, 2, 3].map((k) => (k === seat ? levelA : levelB));
+    } else {
+      seats = i % 2 === 0 ? [0, 2] : [1, 3];
+      levels = [0, 1, 2, 3].map((n) => (seats.includes(n) ? levelA : levelB));
+    }
+    const g = Game.createGame({ seed: seed + i, auto: true, levels: levels });
+    const winner = Game.playToEnd(g, MAX_TURNS);
+    r.turns += g.turnCount;
+    if (winner < 0) r.unf++;
+    else if (seats.includes(winner)) r.a++;
+    else r.b++;
+  }
+  return r;
 }
-const secs = (Date.now() - start) / 1000;
-const decided = games - unfinished;
-const pct = (n) => (decided ? (100 * n / decided).toFixed(1) : '0.0') + '%';
-console.log(levelA + ' (A): ' + wins.A + ' wins, ' + pct(wins.A));
-console.log(levelB + ' (B): ' + wins.B + ' wins, ' + pct(wins.B));
-if (unfinished) console.log('unfinished after ' + MAX_TURNS + ' turns: ' + unfinished);
-console.log(games + ' games, seeds ' + seed + '..' + (seed + games - 1) +
-  ', avg ' + (turns / games).toFixed(0) + ' turns, ' + secs.toFixed(1) + ' s');
+
+if (process.env.BENCH_CHILD) {
+  const [lo, hi] = process.env.BENCH_CHILD.split(',').map(Number);
+  process.stdout.write('RESULT ' + JSON.stringify(run(lo, hi)) + '\n');
+  process.exit(0);
+}
+
+function report(r, secs) {
+  const decided = games - r.unf;
+  const pct = (n) => (decided ? (100 * n / decided).toFixed(1) : '0.0') + '%';
+  if (solo) {
+    console.log(levelA + ' solo vs 3x ' + levelB + ': ' + r.a + ' wins, ' + pct(r.a) + ' (fair baseline 25.0%)');
+    console.log('unfinished: ' + r.unf);
+  } else {
+    console.log(levelA + ' (A): ' + r.a + ' wins, ' + pct(r.a));
+    console.log(levelB + ' (B): ' + r.b + ' wins, ' + pct(r.b));
+    if (r.unf) console.log('unfinished after ' + MAX_TURNS + ' turns: ' + r.unf);
+  }
+  console.log(games + ' games, seeds ' + seed + '..' + (seed + games - 1) +
+    ', avg ' + (r.turns / games).toFixed(0) + ' turns, ' + secs.toFixed(1) + ' s' +
+    (jobs > 1 ? ' (' + jobs + ' jobs)' : ''));
+}
+
+const start = Date.now();
+if (jobs <= 1) {
+  report(run(0, games), (Date.now() - start) / 1000);
+} else {
+  const { spawn } = require('child_process');
+  const total = { a: 0, b: 0, unf: 0, turns: 0 };
+  let pending = 0;
+  // interleave so every worker gets a similar mix of cheap and slow games
+  const per = Math.ceil(games / jobs);
+  for (let j = 0; j < jobs; j++) {
+    const lo = j * per, hi = Math.min(games, lo + per);
+    if (lo >= hi) continue;
+    pending++;
+    const child = spawn(process.execPath, [__filename].concat(process.argv.slice(2)), {
+      env: Object.assign({}, process.env, { BENCH_CHILD: lo + ',' + hi }),
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('close', () => {
+      const m = /RESULT (.*)/.exec(out);
+      if (!m) { console.error('worker failed'); process.exit(1); }
+      const r = JSON.parse(m[1]);
+      for (const k of Object.keys(total)) total[k] += r[k];
+      if (--pending === 0) report(total, (Date.now() - start) / 1000);
+    });
+  }
+}
