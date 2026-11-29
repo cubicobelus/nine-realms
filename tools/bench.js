@@ -11,15 +11,20 @@
  *
  * Solo mode: one seat plays <level>, the other three play <others>. The solo
  * seat rotates (game i -> seat i % 4). Also accepts the bench-only level
- * "sweeper".
+ * "sweeper", "hunter" and "expert1" (frozen old Expert).
+ * Env EXPERT_OPTS (JSON) overrides the new Expert switches.
  */
 const Game = require('../src/game.js');
-require('../src/bots.js');
+const Bots = require('../src/bots.js');
+// Optional: EXPERT_OPTS='{"table":true,"strike":0.3}' overrides the Expert switches.
+if (process.env.EXPERT_OPTS) Object.assign(Bots.EXPERT_OPTS, JSON.parse(process.env.EXPERT_OPTS));
 
+if (process.env.HUNTER_OPTS) Object.assign(Bots.HUNTER_OPTS, JSON.parse(process.env.HUNTER_OPTS));
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
+const BENCH_LEVELS = LEVELS.concat('expert1', 'sweeper', 'hunter');
 if (process.argv[2] === '--solo') {
   const [, , , solo, others, gArg, sArg] = process.argv;
-  const ok = (l) => LEVELS.concat('sweeper').includes(l);
+  const ok = (l) => BENCH_LEVELS.includes(l);
   if (!ok(solo) || !ok(others) || !(Number(gArg) > 0)) {
     console.error('Usage: node tools/bench.js --solo <level> <others> <games> [seed]');
     process.exit(1);
@@ -44,7 +49,7 @@ if (process.argv[2] === '--solo') {
   process.exit(0);
 }
 const [, , levelA, levelB, gamesArg, seedArg] = process.argv;
-if (!LEVELS.includes(levelA) || !LEVELS.includes(levelB) || !(Number(gamesArg) > 0)) {
+if (!BENCH_LEVELS.includes(levelA) || !BENCH_LEVELS.includes(levelB) || !(Number(gamesArg) > 0)) {
   console.error('Usage: node tools/bench.js <levelA> <levelB> <games> [seed]');
   console.error('Levels: ' + LEVELS.join(', '));
   process.exit(1);

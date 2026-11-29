@@ -23,7 +23,7 @@ Dice: attacker rolls up to 3 (leaving one troop behind), defender up to 2, ties 
 - Easy: random attacks, random reinforcement tile, 1 to 3 random fortify moves.
 - Medium: attacks when it has more than 1.5x the defender, otherwise random; fortifies interior stacks to its most exposed front tile.
 - Hard: scores every attack with exact dice odds and continent value, places reinforcements where pressure is highest.
-- Expert: hard plus a look ahead at the reply it invites.
+- Expert: hard plus a look ahead at the reply it invites, and it weighs targets by how strong each nation is (troops plus income), going after the leader and finishing off nearly dead nations.
 
 Bot moves are printed to the browser console.
 

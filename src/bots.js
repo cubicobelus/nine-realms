@@ -225,7 +225,7 @@
 
   // ---- attack scoring -----------------------------------------------------
   // threshold === null is the "no win-chance cut-off" mode used by expert.
-  function scoreHardAttack(g, n, from, target, threshold) {
+  function scoreHardAttack(g, n, from, target, threshold, ctx) {
     const attackers = g.troops[from];
     const defenders = g.troops[target];
     const defNation = g.owner[target];
@@ -245,13 +245,18 @@
     for (const d of DIRS) if (g.owner[target + d] === n) friendly++;
     gain += 0.15 * friendly;
 
-    // a clear territory leader is treated as the bigger threat
-    let leadSize = 0;
-    for (let i = 0; i < 4; i++) leadSize = Math.max(leadSize, g.states[i].length);
-    const leaders = [];
-    for (let i = 0; i < 4; i++) if (g.states[i].length === leadSize) leaders.push(i);
-    if (leaders.length === 1 && defNation === leaders[0] &&
-        g.states[defNation].length > g.states[n].length) gain += 0.8;
+    if (ctx && ctx.table) {
+      // Expert "table": weigh the target by how strong its nation is
+      gain = gain * tableWeight(g, n, defNation, ctx) + tableEliminationBonus(g, n, defNation, ctx);
+    } else {
+      // a clear territory leader is treated as the bigger threat
+      let leadSize = 0;
+      for (let i = 0; i < 4; i++) leadSize = Math.max(leadSize, g.states[i].length);
+      const leaders = [];
+      for (let i = 0; i < 4; i++) if (g.states[i].length === leadSize) leaders.push(i);
+      if (leaders.length === 1 && defNation === leaders[0] &&
+          g.states[defNation].length > g.states[n].length) gain += 0.8;
+    }
 
     const lossCost = 0.6 + 0.1 * totalEnemyTroopsAdjacent(g, from, n, target);
     const score = winP * gain - (1 - winP) * lossCost;
@@ -259,14 +264,14 @@
     return score > -0.10 ? score : null;
   }
 
-  function scoreExpertAttack(g, n, from, target) {
+  function scoreExpertAttack(g, n, from, target, ctx) {
     const attackers = g.troops[from];
     const defenders = g.troops[target];
 
     const winP = attackWinProbability(attackers, defenders);
     if (winP < 0.30) return null;
 
-    const base = scoreHardAttack(g, n, from, target, null);
+    const base = scoreHardAttack(g, n, from, target, null, ctx);
     if (base === null) return null;
 
     const survivors = Math.max(2, pyRound(expectedSurvivingAttackers(attackers, defenders)));
@@ -314,7 +319,7 @@
     return bestSquare;
   }
 
-  function chooseExpertReinforcementSquare(g, n, pool) {
+  function chooseExpertReinforcementSquare(g, n, pool, ctx) {
     const cands = [];
     for (const t of g.states[n]) {
       const adj = totalEnemyTroopsAdjacent(g, t, n);
@@ -328,7 +333,7 @@
       g.troops[t] += pool;                       // pretend we placed here
       let value = 0.0;
       for (const sq of enemyNeighbors(g, t, n)) {
-        const s = scoreExpertAttack(g, n, t, sq);
+        const s = scoreExpertAttack(g, n, t, sq, ctx);
         if (s !== null) value = Math.max(value, s);
       }
       value += 0.1 * Math.min(g.troops[t], totalEnemyTroopsAdjacent(g, t, n));
@@ -615,23 +620,335 @@
     }
   }
 
+  // ---- Expert (current) ---------------------------------------------------
+  /* Each idea is a separate switch so the bench can measure it alone.
+   *   table    weigh targets by nation strength (troops + 3 x income)
+   *   exposure fortify to a danger level, and stop attacking when the
+   *            realm's border could not be covered afterwards
+   *   timing   hold the stack when no attack scores above `strike`
+   *   choke    owned continents only defend their outside border
+   */
+  const EXPERT_OPTS = {
+    table: true, exposure: false, timing: false, choke: false,
+    wLo: 0.5, wHi: 2.0, wSlope: 1.0, elim: 3, leaderPen: 0.5,
+    dangerOpen: 0.5, dangerOwned: 0.35, reqCap: 24, stopDanger: 0.5,
+    strike: 0.25, maxSkip: 2, stop: false,
+  };
+
+  function nationIncomes(g) {
+    const inc = [0, 0, 0, 0];
+    for (let m = 0; m < 4; m++) if (g.states[m].length) inc[m] = Game.calculateReinforcements(g, m);
+    return inc;
+  }
+
+  function makeTable(g, n) {
+    const O = EXPERT_OPTS;
+    const S = [0, 0, 0, 0];
+    let total = 0, leader = -1;
+    for (let m = 0; m < 4; m++) {
+      if (!g.states[m].length) continue;
+      S[m] = Game.totalTroops(g, m) + 3 * Game.calculateReinforcements(g, m);
+      total += S[m];
+      if (leader < 0 || S[m] > S[leader]) leader = m;
+    }
+    let pressure = false;
+    if (leader >= 0 && leader !== n && S[leader] > S[n]) {
+      for (const t of g.states[n]) {
+        for (const d of DIRS) if (isValid(t + d) && g.owner[t + d] === leader) { pressure = true; break; }
+        if (pressure) break;
+      }
+    }
+    return { table: O.table, S: S, total: total, leader: leader, pressure: pressure };
+  }
+
+  function tableWeight(g, n, d, ctx) {
+    const O = EXPERT_OPTS;
+    const share = ctx.total > 0 ? ctx.S[d] / ctx.total : 0.25;
+    let w = 1 + O.wSlope * (share - 0.25) / 0.25;
+    w = Math.max(O.wLo, Math.min(O.wHi, w));
+    if (ctx.pressure && d !== ctx.leader && ctx.S[d] < 0.6 * ctx.S[ctx.leader]) w *= O.leaderPen;
+    return w;
+  }
+
+  // Extra value when the target's nation is nearly gone and we can finish it.
+  function tableEliminationBonus(g, n, d, ctx) {
+    const len = g.states[d].length;
+    if (len < 2 || len > 3) return 0;
+    let theirs = 0;
+    for (const t of g.states[d]) theirs += g.troops[t];
+    let avail = 0;
+    for (const t of g.states[n]) {
+      if (g.troops[t] > 1 && enemyNeighbors(g, t, n).some((e) => g.owner[e] === d)) avail += g.troops[t] - 1;
+    }
+    if (theirs > 0.8 * avail) return 0;
+    return EXPERT_OPTS.elim * (len === 2 ? 1 : 0.5);
+  }
+
+  function breaksContinent(g, target) {
+    const defender = g.owner[target];
+    for (const c of CONTINENTS) {
+      if (c.tiles.indexOf(target) < 0) continue;
+      const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
+      if (needed.length && needed.every((t) => g.owner[t] === defender)) return true;
+    }
+    return false;
+  }
+
+  // Chance that the strongest next-turn attack on tile t, with c troops there, succeeds.
+  function dangerAt(g, n, t, c, inc) {
+    let worst = 0;
+    for (const sq of enemyNeighbors(g, t, n)) {
+      const p = attackWinProbability(g.troops[sq] + inc[g.owner[sq]], c);
+      if (p > worst) worst = p;
+    }
+    return worst;
+  }
+
+  // Smallest troop count that brings the danger on tile t below `limit`.
+  function exposureRequirement(g, n, t, inc, limit) {
+    let top = 0;
+    for (const sq of enemyNeighbors(g, t, n)) top = Math.max(top, g.troops[sq] + inc[g.owner[sq]]);
+    if (top <= 0) return 0;
+    const cap = Math.min(EXPERT_OPTS.reqCap, top + 1);
+    let c = 1;
+    while (c < cap && dangerAt(g, n, t, c, inc) >= limit) c++;
+    return c;
+  }
+
+  /* True when the owned continents already have a tile in real danger and
+   * the spare troops elsewhere (leaving out the attacking stack) cannot fix it. */
+  function borderUncoverable(g, n, from) {
+    const O = EXPERT_OPTS;
+    const prot = territoriesInOwnedContinents(g, n);
+    if (!prot.size) return false;
+    const inc = nationIncomes(g);
+    let deficit = 0, supply = 0;
+    for (const t of g.states[n]) {
+      const have = g.troops[t];
+      const threat = totalEnemyTroopsAdjacent(g, t, n);
+      if (prot.has(t) && threat > 0 && dangerAt(g, n, t, have, inc) > O.stopDanger) {
+        deficit += exposureRequirement(g, n, t, inc, O.dangerOwned) - have;
+      } else if (t !== from && have > 1) {
+        const req = threat > 0 ? exposureRequirement(g, n, t, inc, prot.has(t) ? O.dangerOwned : O.dangerOpen) : 0;
+        supply += Math.max(0, have - 1 - req);
+      }
+    }
+    return deficit > supply;
+  }
+
+  function attackExpert(g, n) {
+    const O = EXPERT_OPTS;
+    if (!g.xSkips) g.xSkips = [0, 0, 0, 0];
+    let attackedThisTurn = false;
+    for (let safety = 0; safety < 40 && !g.over; safety++) {
+      const ctx = O.table ? makeTable(g, n) : null;
+      let best = null, bestScore = 0, reach = false;
+      for (const from of g.states[n]) {
+        if (g.troops[from] <= 1) continue;
+        for (const d of DIRS) {
+          const enemy = from + d;
+          if (!isEnemyTile(g, n, enemy)) continue;
+          const score = scoreExpertAttack(g, n, from, enemy, ctx);
+          if (score === null) continue;
+          if (O.timing && !reach && attackWinProbability(g.troops[from], g.troops[enemy]) >= 0.4 &&
+              (wouldCompleteContinent(g, n, enemy) || breaksContinent(g, enemy))) reach = true;
+          if (score > bestScore) { bestScore = score; best = [from, enemy]; }
+        }
+      }
+      if (!best) break;
+      if (O.timing && bestScore < O.strike && !reach) {
+        if (attackedThisTurn) break;
+        if (g.xSkips[n] < O.maxSkip) { g.xSkips[n]++; break; }
+      }
+      if (O.exposure && O.stop && borderUncoverable(g, n, best[0])) break;
+      botAttack(g, n, best[0], best[1]);
+      attackedThisTurn = true;
+      g.xSkips[n] = 0;
+    }
+  }
+
+  function fortifyExpert(g, n) {
+    const list = g.states[n];
+    if (list.length < 2) return;
+    const prot = territoriesInOwnedContinents(g, n);
+
+    const O = EXPERT_OPTS;
+    const inc = O.exposure ? nationIncomes(g) : null;
+    const reqCache = new Map();
+    const requirement = (t) => {
+      const threat = totalEnemyTroopsAdjacent(g, t, n);
+      if (threat <= 0) return 0;
+      if (O.exposure) {
+        let r = reqCache.get(t);
+        if (r === undefined) {
+          r = exposureRequirement(g, n, t, inc, prot.has(t) ? O.dangerOwned : O.dangerOpen);
+          reqCache.set(t, r);
+        }
+        return r;
+      }
+      let need = threat + 1;
+      if (prot.has(t)) need = Math.trunc(need * 1.5);
+      return need;
+    };
+    const contBorder = (t) => O.choke && prot.has(t) && totalEnemyTroopsAdjacent(g, t, n) > 0;
+    const byValueThenTile = (a, b) => (b[0] - a[0]) || (b[1] - a[1]);
+
+    for (let pass = 0; pass < 12; pass++) {
+      const needs = [], surpluses = [];
+      for (const t of list) {
+        const want = requirement(t);
+        const have = g.troops[t];
+        if (have < want) needs.push([want - have, t]);
+        else if (have - 1 > want) surpluses.push([have - 1 - want, t]);
+      }
+      if (!needs.length || !surpluses.length) break;
+      needs.sort(byValueThenTile);
+      surpluses.sort(byValueThenTile);
+
+      const [gap, tgt] = needs[0];
+      let movedAny = false;
+      for (const [spare, src] of surpluses) {
+        if (src === tgt || !Game.connected(g, n, src, tgt)) continue;
+        const moveAmt = Math.min(spare, gap, g.troops[src] - 1);
+        if (moveAmt <= 0) continue;
+        g.troops[src] -= moveAmt;
+        g.troops[tgt] += moveAmt;
+        g.log(NAMES[n] + ' (Expert) moved ' + moveAmt + ' troops ' + src + ' -> ' + tgt);
+        g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: moveAmt });
+        movedAny = true;
+        break;
+      }
+      if (!movedAny) break;
+    }
+
+    // Second pass: send idle backline stacks to the busiest border.
+    let frontline = list.filter((t) => totalEnemyTroopsAdjacent(g, t, n) > 0);
+    if (!frontline.length) return;
+    const hottest = argmax(frontline, (t) => totalEnemyTroopsAdjacent(g, t, n));
+
+    for (let pass = 0; pass < 6; pass++) {
+      const idle = [];
+      for (const t of list) {
+        if (totalEnemyTroopsAdjacent(g, t, n) === 0 && g.troops[t] > 1) idle.push([g.troops[t], t]);
+      }
+      if (!idle.length) break;
+      idle.sort(byValueThenTile);
+      let movedAny = false;
+      for (const [, src] of idle) {
+        let dest = hottest;
+        if (O.choke && prot.has(src)) {
+          // interior of an owned continent: feed that continent's weakest border tile
+          const gate = frontline.filter((t) => prot.has(t) && t !== src && Game.connected(g, n, src, t));
+          if (gate.length) dest = argmax(gate, (t) => totalEnemyTroopsAdjacent(g, t, n) - g.troops[t]);
+        }
+        if (src === dest || !Game.connected(g, n, src, dest)) continue;
+        const moveAmt = g.troops[src] - 1;
+        g.troops[src] -= moveAmt;
+        g.troops[dest] += moveAmt;
+        g.log(NAMES[n] + ' (Expert) sent ' + moveAmt + ' idle troops ' + src + ' -> ' + dest);
+        g.emit({ type: 'move', nation: n, from: src, to: dest, amount: moveAmt });
+        movedAny = true;
+        break;
+      }
+      if (!movedAny) break;
+    }
+
+    // Consolidation: march surplus troops to the best staging tile.
+    frontline = list.filter((t) => totalEnemyTroopsAdjacent(g, t, n) > 0);
+    if (!frontline.length) return;
+
+    const stagingValue = (t) => {
+      let value = 0.0;
+      for (const d of DIRS) {
+        const nb = t + d;
+        if (!isValid(nb) || g.owner[nb] === n) continue;
+        if (g.owner[nb] < 0) continue;
+        value += 3.0 / (1 + g.troops[nb]);
+        value += continentProgressValue(g, n, nb);
+        if (wouldCompleteContinent(g, n, nb)) value += 2.0;
+      }
+      return value;
+    };
+
+    const staging = argmax(frontline, stagingValue);
+    if (stagingValue(staging) <= 0) return;
+
+    for (let pass = 0; pass < 10; pass++) {
+      const donors = [];
+      for (const t of list) {
+        if (t === staging || contBorder(t)) continue;
+        const spare = g.troops[t] - 1 - requirement(t);
+        if (spare > 0 && Game.connected(g, n, t, staging)) donors.push([spare, t]);
+      }
+      if (!donors.length) break;
+      donors.sort(byValueThenTile);
+      const [spare, src] = donors[0];
+      g.troops[src] -= spare;
+      g.troops[staging] += spare;
+      g.log(NAMES[n] + ' (Expert) massed ' + spare + ' troops ' + src + ' -> ' + staging);
+      g.emit({ type: 'move', nation: n, from: src, to: staging, amount: spare });
+    }
+  }
+
+
+  // ---- hunter (bench only): a sharper scripted human ----------------------
+  const HUNTER_OPTS = { skip: 3, avoidStrong: false, prefWeak: false, finish: true, holdP: 0.7 };
+  function hunterAttack(g, n) {
+    if (!g.hSkips) g.hSkips = [0, 0, 0, 0];
+    for (let i = 0; i < 60 && !g.over; i++) {
+      let from = null;
+      for (const t of g.states[n]) {
+        if (g.troops[t] > 1 && enemyAdj(g, n, t).length && (from === null || g.troops[t] > g.troops[from])) from = t;
+      }
+      if (from === null) return;
+      const T = [0, 0, 0, 0];
+      let strongest = -1, weakest = -1;
+      for (let m = 0; m < 4; m++) {
+        if (m === n || !g.states[m].length) continue;
+        T[m] = Game.totalTroops(g, m);
+        if (strongest < 0 || T[m] > T[strongest]) strongest = m;
+        if (weakest < 0 || T[m] < T[weakest]) weakest = m;
+      }
+      let cands = enemyAdj(g, n, from).filter((e) => attackWinProbability(g.troops[from], g.troops[e]) >= 0.6);
+      if (!cands.length) return;
+      const soft = cands.filter((e) => g.owner[e] !== strongest);
+      if (soft.length && HUNTER_OPTS.avoidStrong) cands = soft;
+      const rank = (e) => (HUNTER_OPTS.finish && g.states[g.owner[e]].length === 1 ? -1e6 : 0) +
+        (HUNTER_OPTS.prefWeak ? T[g.owner[e]] * 100 : 0) + g.troops[e];
+      let to = cands[0];
+      for (const e of cands) if (rank(e) < rank(to)) to = e;
+      if (i === 0) {
+        const good = wouldCompleteContinent(g, n, to) || breaksContinent(g, to) ||
+          g.owner[to] === weakest || g.states[g.owner[to]].length === 1;
+        if (!good && attackWinProbability(g.troops[from], g.troops[to]) < HUNTER_OPTS.holdP && g.hSkips[n] < HUNTER_OPTS.skip) { g.hSkips[n]++; return; }
+      }
+      g.hSkips[n] = 0;
+      const res = Game.fightBattle(g, from, to);
+      if (!res.ok) return;
+      if (res.conquered) Game.finishConquest(g, Math.max(1, res.attacking - 1));
+    }
+  }
+
   // ---- one full bot turn --------------------------------------------------
   function botTurn(g, n) {
-    const level = g.levels[n];
+    let level = g.levels[n];
     const list = g.states[n];
     if (list.length > 0) {
       const reinforcements = Game.calculateReinforcements(g, n);
       const bonusMsg = Game.continentBonusMessage(g, n);
       if (bonusMsg) g.log(NAMES[n] + bonusMsg);
-      if (level === 'sweeper') {
+      if (level === 'sweeper' || level === 'hunter') {
         sweeperReinforce(g, n, reinforcements);
-        sweeperAttack(g, n);
+        if (level === 'hunter') hunterAttack(g, n); else sweeperAttack(g, n);
         if (g.over) return;
         sweeperFortify(g, n);
         return;
       }
+      if (level === 'expert1') level = 'expert-old';
       let square;
-      if (level === 'expert') square = chooseExpertReinforcementSquare(g, n, reinforcements);
+      if (level === 'expert') {
+        square = chooseExpertReinforcementSquare(g, n, reinforcements, EXPERT_OPTS.table ? makeTable(g, n) : null);
+      } else if (level === 'expert-old') square = chooseExpertReinforcementSquare(g, n, reinforcements);
       else if (level === 'hard') square = chooseHardReinforcementSquare(g, n);
       else square = list[g.randInt(0, list.length - 1)];
       g.troops[square] += reinforcements;
@@ -639,12 +956,14 @@
 
       if (level === 'easy') attackEasy(g, n);
       else if (level === 'medium') attackMedium(g, n);
-      else attackScored(g, n, level);
+      else if (level === 'expert') attackExpert(g, n);
+      else attackScored(g, n, level === 'expert-old' ? 'expert' : level);
     }
     if (g.over) return;
     if (level === 'easy') fortifyEasy(g, n);
     else if (level === 'medium') fortifyMedium(g, n);
-    else fortifyHard(g, n);       // hard and expert
+    else if (level === 'expert') fortifyExpert(g, n);
+    else fortifyHard(g, n);       // hard and the frozen expert1
   }
 
   Game.setBotRunner(botTurn);
@@ -659,7 +978,7 @@
     chooseExpertReinforcementSquare: chooseExpertReinforcementSquare,
     fortifyEasy: fortifyEasy, fortifyEasyOnce: fortifyEasyOnce,
     fortifyMedium: fortifyMedium, fortifyHard: fortifyHard,
-    botTurn: botTurn,
+    botTurn: botTurn, EXPERT_OPTS: EXPERT_OPTS, HUNTER_OPTS: HUNTER_OPTS,
   };
 
   if (typeof window !== 'undefined') root.NineBots = NineBots;

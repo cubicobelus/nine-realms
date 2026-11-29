@@ -353,3 +353,48 @@ test('sweeper level plays a full game', () => {
   const w = Game.playToEnd(g, 3000);
   assert.ok(w >= 0);
 });
+
+test('expert1 (frozen old Expert) still scores 119/81 against hard (200 games, seed 1)', () => {
+  let a = 0, b = 0;
+  for (let i = 0; i < 200; i++) {
+    const aSeats = i % 2 === 0 ? [0, 2] : [1, 3];
+    const levels = [0, 1, 2, 3].map((n) => (aSeats.includes(n) ? 'expert1' : 'hard'));
+    const g = Game.createGame({ seed: 1 + i, auto: true, levels: levels });
+    const w = Game.playToEnd(g, 3000);
+    if (aSeats.includes(w)) a++; else b++;
+  }
+  assert.deepEqual([a, b], [119, 81]);
+});
+
+test('Expert with every switch off plays exactly like expert1', () => {
+  const o = Bots.EXPERT_OPTS, saved = Object.assign({}, o);
+  try {
+    for (const k of ['table', 'exposure', 'timing', 'choke']) o[k] = false;
+    for (const seed of [3, 4, 5]) {
+      const a = Game.createGame({ seed: seed, auto: true, levels: ['expert', 'expert1', 'expert', 'expert1'] });
+      const b = Game.createGame({ seed: seed, auto: true, levels: ['expert1', 'expert1', 'expert1', 'expert1'] });
+      assert.equal(Game.playToEnd(a, 3000), Game.playToEnd(b, 3000));
+      assert.equal(a.turnCount, b.turnCount);
+      assert.deepEqual(a.troops, b.troops);
+    }
+  } finally { Object.assign(o, saved); }
+});
+
+test('new Expert is deterministic for a seed', () => {
+  const run = () => {
+    const g = Game.createGame({ seed: 21, auto: true, levels: ['expert', 'expert', 'hard', 'expert1'] });
+    const w = Game.playToEnd(g, 3000);
+    return [w, g.turnCount, Array.from(g.troops), Array.from(g.owner)];
+  };
+  assert.deepEqual(run(), run());
+});
+
+test('hunter and expert1 play a full game but are not offered in the UI', () => {
+  for (const level of ['hunter', 'expert1']) {
+    const g = Game.createGame({ seed: 6, auto: true, levels: [level, 'hard', 'hard', 'hard'] });
+    assert.ok(Game.playToEnd(g, 3000) >= 0, level);
+  }
+  const ui = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/ui.js'), 'utf8');
+  const modes = ui.slice(ui.indexOf('const MODES'), ui.indexOf('];', ui.indexOf('const MODES')));
+  for (const hidden of ['hunter', 'expert1', 'sweeper']) assert.ok(!modes.includes(hidden), hidden);
+});
