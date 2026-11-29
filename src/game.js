@@ -107,6 +107,13 @@
       randInt: function (a, b) { return a + Math.floor(rng() * (b - a + 1)); },
       choice: function (arr) { return arr[Math.floor(rng() * arr.length)]; },
       log: opts.log || function () {},
+      onEvent: opts.onEvent || null,
+      events: [],            // last 30 structured events: { type, nation, ... }
+      emit: function (ev) {
+        this.events.push(ev);
+        if (this.events.length > 30) this.events.shift();
+        if (this.onEvent) this.onEvent(ev);
+      },
       auto: !!opts.auto,
       level: opts.auto ? 'expert' : (opts.level || 'medium'),
       levels: null,
@@ -255,6 +262,8 @@
     g.troops[to] = Math.max(defending, 0);
     g.log(NAMES[a] + ' lost ' + attackLosses + ' troop(s)');
     g.log(NAMES[d] + ' lost ' + defendLosses + ' troop(s)');
+    g.emit({ type: 'attack', nation: a, defender: d, from: from, to: to,
+             lost: attackLosses, conquered: defending <= 0 });
     if (defending <= 0) {
       g.log(NAMES[a] + ' conquered ' + to + ' from ' + NAMES[d] + '!');
       g.pendingConquest = { from: from, to: to, attacker: a, defender: d, attacking: attacking };
@@ -273,7 +282,10 @@
     g.troops[c.from] = c.attacking - moved;
     const list = g.states[c.defender];
     list.splice(list.indexOf(c.to), 1);
-    if (list.length === 0) g.log(NAMES[c.defender] + ' player has been eliminated!');
+    if (list.length === 0) {
+      g.log(NAMES[c.defender] + ' player has been eliminated!');
+      g.emit({ type: 'eliminate', nation: c.attacker, defender: c.defender });
+    }
     checkVictory(g);
     if (!g.over && !g.auto && g.current === 0) promptActions(g);
   }
@@ -522,6 +534,7 @@
     amount = Math.max(1, Math.min(amount, g.pool));
     g.troops[tile] += amount;
     g.pool -= amount;
+    g.emit({ type: 'place', nation: g.current, tile: tile, amount: amount });
     setStatus(g, 'Placed ' + amount + ' troop(s) on ' + tile + '.');
     if (g.pool <= 0) promptActions(g); else promptReinforce(g);
   }
@@ -529,6 +542,7 @@
   function finishFortify(g, from, to, amount) {
     g.troops[from] -= amount;
     g.troops[to] += amount;
+    g.emit({ type: 'move', nation: g.current, from: from, to: to, amount: amount });
     setStatus(g, 'Moved ' + amount + ' troop(s) from ' + from + ' to ' + to + '.');
     promptActions(g);
   }

@@ -423,6 +423,7 @@
     g.troops[src] -= moveAmt;
     g.troops[tgt] += moveAmt;
     g.log(NAMES[n] + ' (Easy) moved ' + moveAmt + ' troops from ' + src + ' to ' + tgt);
+    g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: moveAmt });
   }
 
   function fortifyEasy(g, n) {
@@ -430,8 +431,9 @@
     for (let i = 0; i < moves; i++) fortifyEasyOnce(g, n);
   }
 
-  // Medium: move up to 3 troops from the biggest interior stack to the most
-  // exposed frontline tile, repeated until no interior source is left (max 10).
+  // Medium: move up to 3 troops from the biggest interior stack that is
+  // connected (through own tiles) to the most exposed frontline tile,
+  // repeated until no such source is left (max 10).
   function fortifyMedium(g, n) {
     const list = g.states[n];
     const exposure = (t) => {
@@ -443,13 +445,15 @@
     if (!frontline.length) return;
     const tgt = argmax(frontline, exposure);
     for (let move = 0; move < 10; move++) {
-      const safe = list.filter((t) => exposure(t) === 0 && g.troops[t] > 1);
-      if (!safe.length) break;
-      const src = argmax(safe, (t) => g.troops[t]);
+      const safe = list.filter((t) => exposure(t) === 0 && g.troops[t] > 1)
+        .sort((a, b) => g.troops[b] - g.troops[a]);
+      const src = safe.find((t) => Game.connected(g, n, t, tgt));
+      if (src === undefined) break;
       const moveAmt = Math.min(g.troops[src] - 1, 3);
       g.troops[src] -= moveAmt;
       g.troops[tgt] += moveAmt;
       g.log(NAMES[n] + ' (Medium) moved ' + moveAmt + ' troops to reinforce ' + tgt);
+      g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: moveAmt });
     }
   }
 
@@ -488,6 +492,7 @@
         g.troops[src] -= moveAmt;
         g.troops[tgt] += moveAmt;
         g.log(NAMES[n] + ' (Hard) moved ' + moveAmt + ' troops ' + src + ' -> ' + tgt);
+        g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: moveAmt });
         movedAny = true;
         break;
       }
@@ -513,6 +518,7 @@
         g.troops[src] -= moveAmt;
         g.troops[hottest] += moveAmt;
         g.log(NAMES[n] + ' (Hard) sent ' + moveAmt + ' idle troops ' + src + ' -> ' + hottest);
+        g.emit({ type: 'move', nation: n, from: src, to: hottest, amount: moveAmt });
         movedAny = true;
         break;
       }
@@ -552,6 +558,60 @@
       g.troops[src] -= spare;
       g.troops[staging] += spare;
       g.log(NAMES[n] + ' (Hard) massed ' + spare + ' troops ' + src + ' -> ' + staging);
+      g.emit({ type: 'move', nation: n, from: src, to: staging, amount: spare });
+    }
+  }
+
+  // ---- sweeper (bench only): a simple scripted human ----------------------
+  function enemyAdj(g, n, t) {
+    const out = [];
+    for (const d of DIRS) if (isEnemyTile(g, n, t + d)) out.push(t + d);
+    return out;
+  }
+  function weakestOf(g, tiles) {
+    let w = tiles[0];
+    for (const x of tiles) if (g.troops[x] < g.troops[w]) w = x;
+    return w;
+  }
+  function sweeperReinforce(g, n, pool) {
+    let best = null, bt = -1, bw = 0;
+    for (const t of g.states[n]) {
+      const e = enemyAdj(g, n, t);
+      if (!e.length) continue;
+      const w = g.troops[weakestOf(g, e)];
+      if (g.troops[t] > bt || (g.troops[t] === bt && w < bw)) { best = t; bt = g.troops[t]; bw = w; }
+    }
+    if (best === null) best = g.states[n][0];
+    g.troops[best] += pool;
+    g.emit({ type: 'place', nation: n, tile: best, amount: pool });
+  }
+  function sweeperAttack(g, n) {
+    for (let i = 0; i < 60 && !g.over; i++) {
+      let from = null;
+      for (const t of g.states[n]) {
+        if (g.troops[t] > 1 && enemyAdj(g, n, t).length && (from === null || g.troops[t] > g.troops[from])) from = t;
+      }
+      if (from === null) return;
+      const to = weakestOf(g, enemyAdj(g, n, from));
+      if (attackWinProbability(g.troops[from], g.troops[to]) < 0.6) return;
+      const res = Game.fightBattle(g, from, to);
+      if (!res.ok) return;
+      if (res.conquered) Game.finishConquest(g, Math.max(1, res.attacking - 1));
+    }
+  }
+  function sweeperFortify(g, n) {
+    const list = g.states[n];
+    const front = list.filter((t) => enemyAdj(g, n, t).length);
+    if (!front.length) return;
+    for (const src of list.slice()) {
+      if (g.troops[src] <= 1 || enemyAdj(g, n, src).length) continue;
+      const cands = front.filter((t) => Game.connected(g, n, src, t));
+      if (!cands.length) continue;
+      const tgt = argmax(cands, (t) => g.troops[t]);
+      const amt = g.troops[src] - 1;
+      g.troops[src] -= amt;
+      g.troops[tgt] += amt;
+      g.emit({ type: 'move', nation: n, from: src, to: tgt, amount: amt });
     }
   }
 
@@ -563,11 +623,19 @@
       const reinforcements = Game.calculateReinforcements(g, n);
       const bonusMsg = Game.continentBonusMessage(g, n);
       if (bonusMsg) g.log(NAMES[n] + bonusMsg);
+      if (level === 'sweeper') {
+        sweeperReinforce(g, n, reinforcements);
+        sweeperAttack(g, n);
+        if (g.over) return;
+        sweeperFortify(g, n);
+        return;
+      }
       let square;
       if (level === 'expert') square = chooseExpertReinforcementSquare(g, n, reinforcements);
       else if (level === 'hard') square = chooseHardReinforcementSquare(g, n);
       else square = list[g.randInt(0, list.length - 1)];
       g.troops[square] += reinforcements;
+      g.emit({ type: 'place', nation: n, tile: square, amount: reinforcements });
 
       if (level === 'easy') attackEasy(g, n);
       else if (level === 'medium') attackMedium(g, n);

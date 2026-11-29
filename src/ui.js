@@ -244,7 +244,34 @@
     }
   }
 
+  function eventText(ev) {
+    const NAMES = Game.NAMES;
+    const me = NAMES[ev.nation];
+    switch (ev.type) {
+      case 'attack':
+        return ev.conquered
+          ? me + ' took ' + ev.to + ' from ' + NAMES[ev.defender] + ' (lost ' + ev.lost + ')'
+          : me + ' failed at ' + ev.to + ' (lost ' + ev.lost + ')';
+      case 'place': return me + ' placed ' + ev.amount + ' on ' + ev.tile;
+      case 'move': return me + ' moved ' + ev.amount + ': ' + ev.from + ' -> ' + ev.to;
+      case 'eliminate': return me + ' eliminated ' + NAMES[ev.defender];
+    }
+    return '';
+  }
+
+  function renderMoves() {
+    const box = $('moves');
+    box.textContent = '';
+    el('div', 'title', box).textContent = 'Last moves';
+    const evs = g ? g.events.slice(-6) : [];
+    for (const ev of evs) {
+      const d = el('div', 'line ' + NATION_CSS[ev.nation], box);
+      d.textContent = eventText(ev);
+    }
+  }
+
   function render() {
+    renderMoves();
     statusEl.textContent = '';
     const lines = g ? g.statusLines : ['Pick a mode to begin.'];
     for (const l of lines) el('div', '', statusEl).textContent = l;

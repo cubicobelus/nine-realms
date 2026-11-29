@@ -311,3 +311,45 @@ test('bot turn on a fresh map keeps troop and ownership books consistent', () =>
     assert.equal(count, Game.ALL_TILES.filter((t) => g.owner[t] >= 0).length);
   }
 });
+
+test('medium fortify never moves between unconnected tiles', () => {
+  const g = blankGame(5);
+  // Two separate red groups: a big interior island and a small frontline strip.
+  give(g, 0, [11, 12, 13, 21, 22, 23, 31, 32, 33], 1);
+  g.troops[22] = 9;                       // interior of the island, no enemy contact
+  give(g, 0, [16, 17], 1);
+  g.troops[16] = 2;
+  give(g, 1, [15, 18, 26, 27], 1);        // enemy next to the strip
+  const before = g.troops[22];
+  Bots.fortifyMedium(g, 0);
+  assert.equal(g.troops[22], before, 'stack in the other group must not move');
+  assert.equal(g.troops[16] + g.troops[17], 3);
+});
+
+test('medium fortify falls back to the next connected source', () => {
+  const g = blankGame(5);
+  // Group 1: 3x3 block, interior 33 holds 5. Listed first so its corner is the target.
+  give(g, 0, [22, 23, 24, 32, 33, 34, 42, 43, 44], 1);
+  g.troops[33] = 5;
+  // Group 2: bigger interior stack that is NOT connected to group 1.
+  give(g, 0, [61, 62, 63, 71, 72, 73, 81, 82, 83], 1);
+  g.troops[72] = 20;
+  Bots.fortifyMedium(g, 0);
+  assert.equal(g.troops[72], 20, 'unconnected bigger stack untouched');
+  assert.ok(g.troops[33] < 5, 'connected interior stack was used');
+});
+
+test('bot actions emit events', () => {
+  const g = Game.createGame({ seed: 3, auto: true, levels: ['easy', 'medium', 'hard', 'expert'] });
+  Game.beginGame(g);
+  for (let i = 0; i < 8; i++) Game.stepTurn(g);
+  const types = new Set(g.events.map((e) => e.type));
+  assert.ok(types.has('place') || types.has('attack') || types.has('move'));
+  assert.ok(g.events.length <= 30);
+});
+
+test('sweeper level plays a full game', () => {
+  const g = Game.createGame({ seed: 4, auto: true, levels: ['sweeper', 'easy', 'easy', 'easy'] });
+  const w = Game.playToEnd(g, 3000);
+  assert.ok(w >= 0);
+});

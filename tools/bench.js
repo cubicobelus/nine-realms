@@ -6,11 +6,43 @@
  * Levels: easy, medium, hard, expert. Seats rotate every game: on even games
  * levelA holds red+orange and levelB holds blue+green, on odd games they swap.
  * Game i uses map seed (seed + i), so a run is reproducible.
+ *
+ *   node tools/bench.js --solo <level> <others> <games> [seed]
+ *
+ * Solo mode: one seat plays <level>, the other three play <others>. The solo
+ * seat rotates (game i -> seat i % 4). Also accepts the bench-only level
+ * "sweeper".
  */
 const Game = require('../src/game.js');
 require('../src/bots.js');
 
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
+if (process.argv[2] === '--solo') {
+  const [, , , solo, others, gArg, sArg] = process.argv;
+  const ok = (l) => LEVELS.concat('sweeper').includes(l);
+  if (!ok(solo) || !ok(others) || !(Number(gArg) > 0)) {
+    console.error('Usage: node tools/bench.js --solo <level> <others> <games> [seed]');
+    process.exit(1);
+  }
+  const n = Number(gArg), sd = sArg === undefined ? 1 : Number(sArg);
+  let w = 0, unf = 0, tt = 0;
+  const t0 = Date.now();
+  for (let i = 0; i < n; i++) {
+    const seat = i % 4;
+    const levels = [0, 1, 2, 3].map((k) => (k === seat ? solo : others));
+    const g = Game.createGame({ seed: sd + i, auto: true, levels: levels });
+    const win = Game.playToEnd(g, 3000);
+    tt += g.turnCount;
+    if (win < 0) unf++; else if (win === seat) w++;
+  }
+  const dec = n - unf;
+  console.log(solo + ' solo vs 3x ' + others + ': ' + w + ' wins, ' +
+    (dec ? (100 * w / dec).toFixed(1) : '0.0') + '% (fair baseline 25.0%)');
+  console.log('unfinished: ' + unf);
+  console.log(n + ' games, seeds ' + sd + '..' + (sd + n - 1) + ', avg ' +
+    (tt / n).toFixed(0) + ' turns, ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+  process.exit(0);
+}
 const [, , levelA, levelB, gamesArg, seedArg] = process.argv;
 if (!LEVELS.includes(levelA) || !LEVELS.includes(levelB) || !(Number(gamesArg) > 0)) {
   console.error('Usage: node tools/bench.js <levelA> <levelB> <games> [seed]');
