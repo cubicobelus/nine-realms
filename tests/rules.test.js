@@ -343,6 +343,34 @@ test('medium fortify falls back to the next connected source', () => {
   assert.ok(g.troops[33] < 5, 'connected interior stack was used');
 });
 
+test('medium takes everything forward when the source has nothing left to guard', () => {
+  const g = blankGame(5);
+  give(g, 0, [44], 30);
+  give(g, 1, [45], 1);
+  assert.equal(Bots.decideBotConquestTroops(g, 0, 44, 45, 29, 'medium'), 28);
+  give(g, 1, [34], 5);                    // an enemy still borders the source
+  assert.equal(Bots.decideBotConquestTroops(g, 0, 44, 45, 29, 'medium'), 1);
+});
+
+test('medium reinforces the front tile with the best shot', () => {
+  const g = blankGame(5);
+  give(g, 0, [22, 23, 24], 3);
+  g.troops[22] = 8;                       // biggest stack, but faces only space
+  give(g, 1, [25], 2);
+  give(g, 2, [13], 9);
+  assert.equal(Bots.chooseMediumReinforcementSquare(g, 0), 24);  // 3 - 2 beats 3 - 9
+});
+
+test('medium games never stall: every medium vs medium and medium vs easy game ends', () => {
+  for (let i = 0; i < 40; i++) {
+    const levels = i % 2 ? ['medium', 'easy', 'medium', 'easy'] : ['medium', 'medium', 'medium', 'medium'];
+    const g = Game.createGame({ seed: 300 + i, auto: true, levels: levels });
+    const w = Game.playToEnd(g, 3000);
+    const mediumLeft = [0, 1, 2, 3].some((n) => levels[n] === 'medium' && g.states[n].length > 0);
+    assert.ok(w >= 0 || !mediumLeft, 'seed ' + (300 + i));
+  }
+});
+
 test('bot actions emit events', () => {
   const g = Game.createGame({ seed: 3, auto: true, levels: ['easy', 'medium', 'hard', 'expert'] });
   Game.beginGame(g);

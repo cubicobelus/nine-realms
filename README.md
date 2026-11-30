@@ -21,7 +21,7 @@ Dice: attacker rolls up to 3 (leaving one troop behind), defender up to 2, ties 
 ## Bots
 
 - Easy: random attacks, random reinforcement tile, 1 to 3 random fortify moves.
-- Medium: attacks when it has more than 1.5x the defender, otherwise random; fortifies interior stacks to its most exposed front tile.
+- Medium: reinforces the front tile with the best shot at a weak neighbour, makes up to 4 attacks a turn at 60% or better odds, and fortifies safe stacks to its busiest front tile. No continent planning (that is Hard).
 - Hard: scores every attack with exact dice odds and continent value, places reinforcements where pressure is highest.
 - Expert: hard plus a look ahead at the reply it invites, and it weighs targets by how strong each nation is (troops plus income), going after the leader and finishing off nearly dead nations.
   On top of that it plans each turn by look-ahead: it tries about a dozen whole-turn plans (where to put reinforcements, whom to attack) on copies of the game, plays each forward two rounds with random dice, and plays the plan with the best average result (`src/search.js`, about 100 ms a turn). The earlier one-pass Expert is kept as the bench level `expert2`.

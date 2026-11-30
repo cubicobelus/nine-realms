@@ -15,12 +15,13 @@
  * Expert before the search) and "search" (the plan search).
  * --jobs N splits the games over N worker processes; the result is the same
  * as a single process for the same seed.
- * Env EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches.
+ * Env MEDIUM_OPTS, EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches.
  */
 const Game = require('../src/game.js');
 const Bots = require('../src/bots.js');
 const Search = require('../src/search.js');
 if (process.env.EXPERT_OPTS) Object.assign(Bots.EXPERT_OPTS, JSON.parse(process.env.EXPERT_OPTS));
+if (process.env.MEDIUM_OPTS) Object.assign(Bots.MEDIUM_OPTS, JSON.parse(process.env.MEDIUM_OPTS));
 if (process.env.HUNTER_OPTS) Object.assign(Bots.HUNTER_OPTS, JSON.parse(process.env.HUNTER_OPTS));
 if (process.env.SEARCH_OPTS) Object.assign(Search.SEARCH_OPTS, JSON.parse(process.env.SEARCH_OPTS));
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
@@ -45,7 +46,7 @@ const seed = seedArg === undefined ? 1 : Number(seedArg);
 
 // Play games [lo, hi); returns plain counts so partial runs can be added up.
 function run(lo, hi) {
-  const r = { a: 0, b: 0, unf: 0, turns: 0 };
+  const r = { a: 0, b: 0, unf: 0, unfA: 0, turns: 0 };
   for (let i = lo; i < hi; i++) {
     let seats, levels;
     if (solo) {
@@ -59,7 +60,10 @@ function run(lo, hi) {
     const g = Game.createGame({ seed: seed + i, auto: true, levels: levels });
     const winner = Game.playToEnd(g, MAX_TURNS);
     r.turns += g.turnCount;
-    if (winner < 0) r.unf++;
+    if (winner < 0) {
+      r.unf++;
+      if (seats.some((n) => g.states[n].length > 0)) r.unfA++;   // levelA still in
+    }
     else if (seats.includes(winner)) r.a++;
     else r.b++;
   }
@@ -77,11 +81,11 @@ function report(r, secs) {
   const pct = (n) => (decided ? (100 * n / decided).toFixed(1) : '0.0') + '%';
   if (solo) {
     console.log(levelA + ' solo vs 3x ' + levelB + ': ' + r.a + ' wins, ' + pct(r.a) + ' (fair baseline 25.0%)');
-    console.log('unfinished: ' + r.unf);
+    console.log('unfinished: ' + r.unf + (r.unf ? ' (' + levelA + ' still in: ' + r.unfA + ')' : ''));
   } else {
     console.log(levelA + ' (A): ' + r.a + ' wins, ' + pct(r.a));
     console.log(levelB + ' (B): ' + r.b + ' wins, ' + pct(r.b));
-    if (r.unf) console.log('unfinished after ' + MAX_TURNS + ' turns: ' + r.unf);
+    if (r.unf) console.log('unfinished after ' + MAX_TURNS + ' turns: ' + r.unf + ' (' + levelA + ' still in: ' + r.unfA + ')');
   }
   console.log(games + ' games, seeds ' + seed + '..' + (seed + games - 1) +
     ', avg ' + (r.turns / games).toFixed(0) + ' turns, ' + secs.toFixed(1) + ' s' +
@@ -93,7 +97,7 @@ if (jobs <= 1) {
   report(run(0, games), (Date.now() - start) / 1000);
 } else {
   const { spawn } = require('child_process');
-  const total = { a: 0, b: 0, unf: 0, turns: 0 };
+  const total = { a: 0, b: 0, unf: 0, unfA: 0, turns: 0 };
   let pending = 0;
   // interleave so every worker gets a similar mix of cheap and slow games
   const per = Math.ceil(games / jobs);

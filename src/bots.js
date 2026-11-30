@@ -212,6 +212,8 @@
 
     const threatNew = totalEnemyTroopsAdjacent(g, newT, n, from);
     if (level === 'medium') {
+      // nothing left to guard at the source: take everything forward
+      if (totalEnemyTroopsAdjacent(g, from, n, newT) === 0) return maxMove;
       const desired = Math.max(1, threatNew + 1);
       return Math.max(1, Math.min(desired, maxMove));
     }
@@ -371,20 +373,42 @@
     }
   }
 
+  /* Medium: keep taking the enemy tile it is most likely to win, as long as
+   * the odds are at least MEDIUM_OPTS.minWin (exact dice odds, no continent or
+   * threat weighing; that is what Hard adds). Up to MEDIUM_OPTS.maxAttacks attacks a turn. */
+  const MEDIUM_OPTS = { minWin: 0.6, maxAttacks: 4 };
   function attackMedium(g, n) {
-    const len = g.states[n].length;
-    for (let i = 0; i < len && !g.over; i++) {
-      const from = g.states[n][i];
-      if (g.troops[from] > 1) {
+    for (let k = 0; k < MEDIUM_OPTS.maxAttacks && !g.over; k++) {
+      let best = null, bestP = MEDIUM_OPTS.minWin;
+      for (const from of g.states[n]) {
+        if (g.troops[from] <= 1) continue;
         for (const d of DIRS) {
           const enemy = from + d;
-          if (isEnemyTile(g, n, enemy) && g.troops[from] > g.troops[enemy] * 1.5) {
-            botAttack(g, n, from, enemy);
-            if (g.over) return;
-          }
+          if (!isEnemyTile(g, n, enemy)) continue;
+          const p = attackWinProbability(g.troops[from], g.troops[enemy]);
+          if (p >= bestP) { bestP = p; best = [from, enemy]; }
         }
       }
+      if (!best) return;
+      botAttack(g, n, best[0], best[1]);
     }
+  }
+
+  // Medium reinforcement: the front tile with the best shot at its weakest
+  // enemy neighbour (own troops minus that neighbour's). Random if no front.
+  function chooseMediumReinforcementSquare(g, n) {
+    let best = null, bestScore = null;
+    for (const t of g.states[n]) {
+      let weakest = null;
+      for (const nb of enemyNeighbors(g, t, n)) {
+        if (weakest === null || g.troops[nb] < weakest) weakest = g.troops[nb];
+      }
+      if (weakest === null) continue;
+      const score = g.troops[t] - weakest;
+      if (bestScore === null || score > bestScore) { bestScore = score; best = t; }
+    }
+    if (best === null) best = g.states[n][g.randInt(0, g.states[n].length - 1)];
+    return best;
   }
 
   function attackScored(g, n, level) {
@@ -436,9 +460,9 @@
     for (let i = 0; i < moves; i++) fortifyEasyOnce(g, n);
   }
 
-  // Medium: move up to 3 troops from the biggest interior stack that is
-  // connected (through own tiles) to the most exposed frontline tile,
-  // repeated until no such source is left (max 10).
+  // Medium: move up to 3 troops from the biggest stack with no enemy next to
+  // it that is connected (through own tiles) to the front tile with the most
+  // enemy neighbours, repeated until no such source is left (max 10).
   function fortifyMedium(g, n) {
     const list = g.states[n];
     const exposure = (t) => {
@@ -446,11 +470,19 @@
       for (const d of DIRS) if (g.owner[t + d] !== n) c++;
       return c;
     };
-    const frontline = list.filter((t) => exposure(t) > 0);
+    // Target: the tile facing enemies with the most enemy neighbours; with no
+    // enemy contact, the most exposed edge tile.
+    const facing = list.filter((t) => enemyNeighbors(g, t, n).length > 0);
+    const frontline = facing.length ? facing : list.filter((t) => exposure(t) > 0);
     if (!frontline.length) return;
-    const tgt = argmax(frontline, exposure);
+    const tgt = facing.length
+      ? argmax(facing, (t) => enemyNeighbors(g, t, n).length)
+      : argmax(frontline, exposure);
     for (let move = 0; move < 10; move++) {
-      const safe = list.filter((t) => exposure(t) === 0 && g.troops[t] > 1)
+      // sources: tiles with no enemy next to them (space and the map edge
+      // do not count as a threat)
+      const safe = list.filter((t) => t !== tgt && g.troops[t] > 1 &&
+        totalEnemyTroopsAdjacent(g, t, n) === 0 && !enemyNeighbors(g, t, n).length)
         .sort((a, b) => g.troops[b] - g.troops[a]);
       const src = safe.find((t) => Game.connected(g, n, t, tgt));
       if (src === undefined) break;
@@ -979,6 +1011,7 @@
         square = chooseExpertReinforcementSquare(g, n, reinforcements, EXPERT_OPTS.table ? makeTable(g, n) : null);
       } else if (level === 'expert-old') square = chooseExpertReinforcementSquare(g, n, reinforcements);
       else if (level === 'hard') square = chooseHardReinforcementSquare(g, n);
+      else if (level === 'medium') square = chooseMediumReinforcementSquare(g, n);
       else square = list[g.randInt(0, list.length - 1)];
       g.troops[square] += reinforcements;
       g.emit({ type: 'place', nation: n, tile: square, amount: reinforcements });
@@ -1007,6 +1040,7 @@
     chooseExpertReinforcementSquare: chooseExpertReinforcementSquare,
     fortifyEasy: fortifyEasy, fortifyEasyOnce: fortifyEasyOnce,
     fortifyMedium: fortifyMedium, fortifyHard: fortifyHard,
+    chooseMediumReinforcementSquare: chooseMediumReinforcementSquare, attackMedium: attackMedium,
     searchHook: null,
     internals: {
       makeTable: makeTable, attackExpert: attackExpert, fortifyExpert: fortifyExpert,
@@ -1015,7 +1049,7 @@
       continentValueOfTaking: continentValueOfTaking, wouldCompleteContinent: wouldCompleteContinent,
       rolloutSquare: rolloutSquare, botTurnAs: botTurnAs, EXPERT_OPTS: EXPERT_OPTS,
     },
-    botTurn: botTurn, EXPERT_OPTS: EXPERT_OPTS, HUNTER_OPTS: HUNTER_OPTS,
+    botTurn: botTurn, EXPERT_OPTS: EXPERT_OPTS, HUNTER_OPTS: HUNTER_OPTS, MEDIUM_OPTS: MEDIUM_OPTS,
   };
 
   if (typeof window !== 'undefined') root.NineBots = NineBots;
