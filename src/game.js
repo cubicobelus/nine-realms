@@ -140,6 +140,7 @@
         if (this.onEvent) this.onEvent(ev);
       },
       auto: !!opts.auto,
+      quick: !!opts.quick,   // fewer clicks for the human (quickClick); the UI turns it on
       level: opts.auto ? 'expert' : (opts.level || 'medium'),
       levels: null,
       owner: new Int8Array(map.size).fill(OFF),
@@ -353,7 +354,22 @@
       }
     }
     checkVictory(g);
-    if (!g.over && !g.auto && g.current === 0) promptActions(g);
+    if (!g.over && !g.auto && g.current === 0) {
+      if (g.quick) keepAttacking(g, c.from, c.to);
+      else promptActions(g);
+    }
+  }
+
+  // Quick play, after a battle: stay in attack mode from the conquered tile if
+  // it can attack again, else from the source, else back to the action menu.
+  function keepAttacking(g, from, to) {
+    const next = [to, from].find((t) => t !== undefined && g.owner[t] === 0 && g.troops[t] > 1 &&
+      g.map.nbrs[t].some((nb) => g.owner[nb] >= 1));
+    if (next === undefined) { promptActions(g); return; }
+    g.sel = next;
+    g.phase = 'attackTo';
+    g.picker = null;
+    setStatus(g, 'Attacking from ' + tileName(g, next) + ': click an enemy next to it, or another of your territories.');
   }
 
   function checkVictory(g) {
@@ -465,14 +481,21 @@
     g.phase = 'reinforce';
     g.sel = null;
     g.picker = null;
-    setStatus(g, g.pool + ' reinforcement(s) left - click a territory to place some.');
+    setStatus(g, g.pool + ' reinforcement(s) left - ' + (g.quick
+      ? 'click a territory to add 1 (Shift-click: all).' : 'click a territory to place some.'));
   }
 
   function promptActions(g) {
     g.phase = 'actions';
     g.sel = null;
     g.picker = null;
-    setStatus(g, 'Choose an action below  (a = attack, f = fortify, e = end turn).');
+    if (g.quick && !g.attackLocked) {
+      setStatus(g, 'Click your territory, then an enemy next to it to attack.  f = fortify, e = end turn.');
+    } else if (g.quick) {
+      setStatus(g, 'Click a territory to move troops from, or end your turn (e).');
+    } else {
+      setStatus(g, 'Choose an action below  (a = attack, f = fortify, e = end turn).');
+    }
   }
 
   function canAttack(g) { return g.phase === 'actions' && !g.attackLocked; }
@@ -484,7 +507,13 @@
     return true;
   }
 
+  // Quick play keeps the action buttons live while a source is selected.
+  function leaveQuickAttack(g) {
+    if (g.quick && g.phase === 'attackTo') { g.sel = null; g.phase = 'actions'; }
+  }
+
   function pressFortify(g) {
+    leaveQuickAttack(g);
     if (g.phase !== 'actions') return false;
     g.attackLocked = true;           // no attacking after fortifying, even if cancelled
     g.phase = 'fortifyFrom';
@@ -493,6 +522,7 @@
   }
 
   function pressEndTurn(g) {
+    leaveQuickAttack(g);
     if (g.phase !== 'actions') return false;
     g.phase = 'bots';
     g.sel = null;
@@ -500,8 +530,11 @@
     return true;
   }
 
-  function clickTile(g, t) {
+  /* mods.shift: in quick play, Shift-click places all reinforcements, and
+   * asks for a number when moving in after a conquest or fortifying. */
+  function clickTile(g, t, mods) {
     if (g.over || !(t >= 0 && t < g.map.size && g.map.valid[t])) return;
+    if (g.quick && quickClick(g, t, !!(mods && mods.shift))) return;
     const mine = g.owner[t] === 0;
     switch (g.phase) {
       case 'reinforce':
@@ -509,7 +542,7 @@
           if (g.pool > 1) {
             openPicker(g, {
               purpose: 'reinforce', tile: t, min: 1, max: g.pool, def: g.pool,
-              prompt: 'How many of your ' + g.pool + ' reinforcements go to ' + t + '?',
+              prompt: 'How many of your ' + g.pool + ' reinforcements go to ' + tileName(g, t) + '?',
             });
           } else {
             finishReinforce(g, t, 1);
@@ -571,7 +604,7 @@
           } else if (maxMove > 1) {
             openPicker(g, {
               purpose: 'fortify', from: from, to: t, min: 1, max: maxMove, def: maxMove,
-              prompt: 'How many troops move ' + from + ' -> ' + t + '?',
+              prompt: 'How many troops move ' + tileName(g, from) + ' -> ' + tileName(g, t) + '?',
             });
           } else {
             finishFortify(g, from, t, 1);
@@ -584,23 +617,83 @@
     }
   }
 
-  function playerAttack(g, from, to) {
+  function playerAttack(g, from, to, choose) {
     const res = fightBattle(g, from, to);
     if (!res.ok) { promptActions(g); return; }
     if (res.conquered) {
       const maxMove = res.attacking > 1 ? res.attacking - 1 : 1;
-      if (maxMove > 1) {
+      if (maxMove > 1 && (!g.quick || choose)) {
         openPicker(g, {
           purpose: 'conquest', min: 1, max: maxMove, def: maxMove,
-          prompt: 'How many troops move into ' + to + '?',
+          prompt: 'How many troops move into ' + tileName(g, to) + '?',
         });
       } else {
-        finishConquest(g, 1);
+        finishConquest(g, maxMove);      // quick play: all but one move in
       }
       return;
     }
     checkVictory(g);
-    if (!g.over) promptActions(g);
+    if (!g.over) {
+      if (g.quick) {
+        setStatus(g, 'The attack on ' + tileName(g, to) + ' failed.');
+        keepAttacking(g, from);
+      } else promptActions(g);
+    }
+  }
+
+  /* Quick play: fewer clicks. Returns true when it handled the click.
+   *   reinforce   click = 1 troop, Shift-click = all left
+   *   actions     click your territory to attack from it (or, after
+   *               fortifying has started, to move troops from it)
+   *   attackTo    click an enemy next to it to attack; click another of
+   *               your territories to switch; mistakes keep the selection
+   *   fortifyTo   click = move all but one, Shift-click = choose a number */
+  function quickClick(g, t, shift) {
+    const mine = g.owner[t] === 0;
+    switch (g.phase) {
+      case 'reinforce':
+        if (!mine) { setStatus(g, "You can't place troops there."); return true; }
+        finishReinforce(g, t, shift ? g.pool : 1);
+        return true;
+      case 'actions': case 'attackFrom': case 'fortifyFrom':
+        if (!mine) { setStatus(g, 'Click one of your own territories first.'); return true; }
+        if (g.troops[t] <= 1) { setStatus(g, tileName(g, t) + ' only has 1 troop.'); return true; }
+        if (g.attackLocked || g.phase === 'fortifyFrom') {
+          g.attackLocked = true;
+          g.sel = t;
+          g.phase = 'fortifyTo';
+          setStatus(g, 'Moving from ' + tileName(g, t) + ': click a connected territory of yours (Shift: choose how many).');
+        } else {
+          g.sel = t;
+          g.phase = 'attackTo';
+          setStatus(g, 'Attacking from ' + tileName(g, t) + ': click an enemy next to it, or another of your territories.');
+        }
+        return true;
+      case 'attackTo':
+        if (mine) {
+          if (t === g.sel) { promptActions(g); return true; }          // click again: deselect
+          if (g.troops[t] <= 1) { setStatus(g, tileName(g, t) + ' only has 1 troop.'); return true; }
+          g.sel = t;
+          setStatus(g, 'Attacking from ' + tileName(g, t) + ': click an enemy next to it, or another of your territories.');
+          return true;
+        }
+        if (g.owner[t] < 1 || !adjacent(g, g.sel, t)) {
+          setStatus(g, 'Pick an enemy next to ' + tileName(g, g.sel) + '.');
+          return true;
+        }
+        playerAttack(g, g.sel, t, shift);
+        return true;
+      case 'fortifyTo': {
+        const from = g.sel;
+        if (!mine || t === from || !connected(g, 0, from, t)) return false;   // normal messages
+        const maxMove = g.troops[from] - 1;
+        if (maxMove > 1 && shift) return false;                              // normal picker
+        finishFortify(g, from, t, maxMove);
+        return true;
+      }
+      default:
+        return false;
+    }
   }
 
   function finishReinforce(g, tile, amount) {
@@ -711,6 +804,7 @@
         promptActions(g);
         break;
       case 'attackTo':
+        if (g.quick) { promptActions(g); break; }
         g.sel = null; g.phase = 'attackFrom';
         setStatus(g, 'Click which territory you want to attack with.');
         break;

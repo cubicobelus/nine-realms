@@ -302,7 +302,7 @@
       W = w.W; H = w.H; GW = w.GW; GH = w.GH; CELL = w.CELL;
       return map;
     },
-    init: function (root, onTile) {
+    init: function (root, onTile, onHover) {
       root.classList.add('wilds');
       canvas = document.createElement('canvas');
       const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1)) * 2;
@@ -318,18 +318,16 @@
       buildBorders();
       canvas.addEventListener('click', function (ev) {
         const t = tileAt(ev);
-        if (t >= 0) onTile(t);
+        if (t >= 0) onTile(t, ev);
       });
       canvas.addEventListener('mousemove', function (ev) {
         const t = tileAt(ev);
         canvas.style.cursor = t >= 0 ? 'pointer' : 'default';
-        if (t < 0) { canvas.title = ''; return; }
+        if (t < 0) { if (onHover) onHover(-1, ev, ''); return; }
         const c = map.continents[map.wilds.contOf[t]];
-        const g = last.g;
-        let s = map.names[t] + ' in ' + c.name + ' (+' + c.bonus + ')';
-        if (g && g.owner[t] >= 0) s += ': ' + Game.NAMES[g.owner[t]] + ', ' + g.troops[t] + ' troops';
-        canvas.title = s;
+        if (onHover) onHover(t, ev, map.names[t] + ' in ' + c.name + ' (+' + c.bonus + ')');
       });
+      canvas.addEventListener('mouseleave', function (ev) { if (onHover) onHover(-1, ev, ''); });
       draw(null, map, last.hl);
     },
     draw: draw,

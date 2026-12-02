@@ -62,7 +62,7 @@
     let hlLayer = null;
     return {
       makeMap: function () { return null; },
-      init: function (root, onTile) {
+      init: function (root, onTile, onHover) {
         for (let i = 1; i <= 9; i++) {
           const left = el('div', 'axis', root);          // 10, 20, ... 90
           place(left, 0, (10 - i) * T);
@@ -86,8 +86,14 @@
         hlLayer = el('div', '', root);
         root.addEventListener('click', function (ev) {
           const t = ev.target.closest('.tile');
-          if (t) onTile(Number(t.dataset.id));
+          if (t) onTile(Number(t.dataset.id), ev);
         });
+        root.addEventListener('mousemove', function (ev) {
+          const t = ev.target.closest('.tile');
+          if (t) onHover(Number(t.dataset.id), ev, 'Tile ' + t.dataset.id);
+          else onHover(-1, ev, '');
+        });
+        root.addEventListener('mouseleave', function (ev) { onHover(-1, ev, ''); });
       },
       draw: function (g, map, hl) {
         hlLayer.textContent = '';
@@ -125,11 +131,32 @@
 
   const board = window.NineBoard || classicBoard();
   const map = board.makeMap(seed);
-  board.init(boardEl, function (id) {
+  board.init(boardEl, function (id, ev) {
     if (!g || g.auto) return;
-    Game.clickTile(g, id);
+    Game.clickTile(g, id, { shift: !!(ev && ev.shiftKey) });
     render();
-  });
+    showHint(lastHover.id, lastHover.ev, lastHover.label);
+  }, showHint);
+
+  // ---- hover hint: what a tile is, and the odds of taking it ---------------
+  const hintEl = el('div', '', document.body);
+  hintEl.id = 'hint';
+  const lastHover = { id: -1, ev: null, label: '' };
+  function showHint(id, ev, label) {
+    lastHover.id = id; lastHover.ev = ev; lastHover.label = label;
+    if (id < 0 || !ev) { hintEl.style.display = 'none'; return; }
+    const lines = [label];
+    if (g && g.owner[id] >= 0) lines[0] += ': ' + Game.NAMES[g.owner[id]] + ', ' + g.troops[id] + ' troops';
+    if (g && g.phase === 'attackTo' && g.sel !== null && g.owner[id] >= 1 && Game.adjacent(g, g.sel, id)) {
+      const p = window.NineBots.attackWinProbability(g.troops[g.sel], g.troops[id]);
+      lines.push(Math.round(p * 100) + '% to take it (' + g.troops[g.sel] + ' vs ' + g.troops[id] + ')');
+    }
+    hintEl.textContent = '';
+    lines.forEach(function (l, i) { el('div', i ? 'odds' : '', hintEl).textContent = l; });
+    hintEl.style.display = 'block';
+    hintEl.style.left = (ev.clientX + 16) + 'px';
+    hintEl.style.top = (ev.clientY + 14) + 'px';
+  }
 
   // ---- buttons ------------------------------------------------------------
   function makeButton(label, bg, width, handler, cls) {
@@ -146,7 +173,7 @@
   function startGame(mode) {
     g = Game.createGame({
       seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
-      log: function (m) { console.log(m); }, map: map || undefined,
+      log: function (m) { console.log(m); }, map: map || undefined, quick: true,
     });
     Game.beginGame(g);
     if (g.auto) schedule();
@@ -204,14 +231,16 @@
 
   function actionRows() {
     const row = el('div', 'row');
-    if (g.phase === 'actions') {
+    if (g.phase === 'actions' || (g.quick && g.phase === 'attackTo')) {
       if (!g.attackLocked) {
-        row.appendChild(makeButton('Attack (a)', '#f7d6d6', 150, function () { Game.pressAttack(g); }));
+        // quick play attacks by clicking the map, so no Attack button there
+        if (!g.quick) row.appendChild(makeButton('Attack (a)', '#f7d6d6', 150, function () { Game.pressAttack(g); }));
         row.appendChild(makeButton('Fortify (f)', '#d9e6f7', 150, function () { Game.pressFortify(g); }));
       } else {
         row.appendChild(makeButton('Fortify Again (f)', '#d9e6f7', 200, function () { Game.pressFortify(g); }));
       }
       row.appendChild(makeButton('End Turn (e)', '#e6e6e6', 155, function () { Game.pressEndTurn(g); }));
+      if (g.phase === 'attackTo') row.appendChild(makeButton('Deselect', '#eeeeee', 120, function () { Game.cancel(g); }));
     } else if (Game.canCancel(g)) {
       row.appendChild(makeButton('Cancel', '#f7d6d6', 110, function () { Game.cancel(g); }));
     }
@@ -320,7 +349,7 @@
       else if (k === 'Escape') { Game.escapeKey(g); handled = true; }
     } else if (k === 'Escape') {
       handled = Game.escapeKey(g);
-    } else if (g.phase === 'actions') {
+    } else if (g.phase === 'actions' || (g.quick && g.phase === 'attackTo')) {
       const lower = k.toLowerCase();
       if (lower === 'a') handled = Game.pressAttack(g);
       else if (lower === 'f') handled = Game.pressFortify(g);

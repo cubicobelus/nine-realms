@@ -657,3 +657,112 @@ test('wilds games: every realm is dealt to a nation, games finish, names in mess
   assert.equal(Game.tileName(Game.createGame({ seed: 1 }), 45), '45');
   assert.ok(Game.playToEnd(g, 3000) >= 0);
 });
+
+// ---- quick play (the UI's default) ---------------------------------------------
+function quickGame() {
+  const g = blankGame(4);
+  g.quick = true;
+  return g;
+}
+
+test('quick play: click places 1 reinforcement, Shift-click places all', () => {
+  const g = quickGame();
+  give(g, 0, [11, 12], 3);
+  give(g, 1, [13], 1);
+  g.current = 0;
+  Game.startPlayerTurn(g);
+  const pool = g.pool;
+  Game.clickTile(g, 11);
+  assert.equal(g.troops[11], 4);
+  assert.equal(g.pool, pool - 1);
+  assert.equal(g.phase, 'reinforce');
+  Game.clickTile(g, 12, { shift: true });
+  assert.equal(g.troops[12], 3 + pool - 1);
+  assert.equal(g.phase, 'actions');
+  Game.clickTile(g, 13);                       // enemy: nothing placed, no crash
+});
+
+test('quick play: click your tile then an enemy attacks, moves in, and keeps going', () => {
+  const g = quickGame();
+  give(g, 0, [11], 40);
+  give(g, 0, [31], 2);                         // not touching any enemy
+  give(g, 1, [12, 13], 1);
+  give(g, 2, [55], 1);                         // keeps the game going
+  toActions(g);
+  Game.clickTile(g, 11);
+  assert.equal(g.phase, 'attackTo');
+  assert.equal(g.sel, 11);
+  Game.clickTile(g, 55);                       // not next to 11: selection kept
+  assert.equal(g.phase, 'attackTo');
+  assert.equal(g.sel, 11);
+  Game.clickTile(g, 12);                       // 40 vs 1 always wins
+  assert.equal(g.owner[12], 0);
+  assert.equal(g.troops[11], 1, 'all but one moved in');
+  assert.equal(g.phase, 'attackTo', 'still attacking');
+  assert.equal(g.sel, 12, 'from the conquered tile');
+  Game.clickTile(g, 13);
+  assert.equal(g.owner[13], 0);
+  // nothing left next to 13: back to the menu
+  assert.equal(g.phase, 'actions');
+});
+
+test('quick play: switch source, deselect, Shift keeps the move-in picker, Escape goes to the menu', () => {
+  const g = quickGame();
+  give(g, 0, [11, 22], 30);
+  give(g, 1, [12, 21, 23], 1);
+  give(g, 2, [55], 1);
+  toActions(g);
+  Game.clickTile(g, 11);
+  Game.clickTile(g, 22);
+  assert.equal(g.sel, 22, 'switched');
+  Game.clickTile(g, 22);
+  assert.equal(g.phase, 'actions', 'clicking the selection again clears it');
+  Game.clickTile(g, 22);
+  Game.clickTile(g, 23, { shift: true });
+  assert.equal(g.phase, 'picker');
+  assert.equal(g.picker.purpose, 'conquest');
+  Game.pickerConfirm(g, 5);
+  assert.equal(g.troops[23], 5);
+  assert.equal(g.phase, 'attackTo');
+  assert.ok(Game.cancel(g));
+  assert.equal(g.phase, 'actions');
+});
+
+test('quick play: fortify moves all but one by click, Shift asks', () => {
+  const g = quickGame();
+  give(g, 0, [11, 12, 13], 6);
+  give(g, 1, [14], 1);
+  toActions(g);
+  assert.ok(Game.pressFortify(g));
+  const had = g.troops[11];                    // 6 plus this turn's reinforcements
+  Game.clickTile(g, 11);
+  assert.equal(g.phase, 'fortifyTo');
+  Game.clickTile(g, 13);
+  assert.equal(g.troops[11], 1);
+  assert.equal(g.troops[13], 6 + had - 1);
+  assert.equal(g.phase, 'actions');
+  Game.clickTile(g, 13);                       // after fortifying, a click picks a source to move from
+  assert.equal(g.phase, 'fortifyTo');
+  Game.clickTile(g, 12, { shift: true });
+  assert.equal(g.phase, 'picker');
+  assert.equal(g.picker.purpose, 'fortify');
+});
+
+test('quick play: Fortify and End Turn work while a source is selected', () => {
+  const g = quickGame();
+  give(g, 0, [11, 12], 6);
+  give(g, 1, [13], 1);
+  give(g, 2, [55], 1);
+  toActions(g);
+  Game.clickTile(g, 12);
+  assert.equal(g.phase, 'attackTo');
+  assert.ok(Game.pressFortify(g));
+  assert.equal(g.phase, 'fortifyFrom');
+  const h = quickGame();
+  give(h, 0, [11, 12], 6);
+  give(h, 1, [13], 1);
+  give(h, 2, [55], 1);
+  toActions(h);
+  Game.clickTile(h, 12);
+  assert.ok(Game.pressEndTurn(h));
+});
