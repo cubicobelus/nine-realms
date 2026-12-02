@@ -15,6 +15,7 @@
  * Expert before the search), "search" (the plan search) and "leader" (the plan
  * search that also counts the strongest rival's share against itself,
  * SEARCH_OPTS.wLeader).
+ * --map wilds plays each game on the Wilds map generated from its seed.
  * --jobs N splits the games over N worker processes; the result is the same
  * as a single process for the same seed.
  * Env MEDIUM_OPTS, EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches
@@ -56,6 +57,11 @@ let args = process.argv.slice(2);
 let jobs = 1;
 const ji = args.indexOf('--jobs');
 if (ji >= 0) { jobs = Math.max(1, Number(args[ji + 1]) || 1); args.splice(ji, 2); }
+let mapKind = null;
+const mi = args.indexOf('--map');
+if (mi >= 0) { mapKind = args[mi + 1]; args.splice(mi, 2); }
+if (mapKind && mapKind !== 'wilds') { console.error('--map: only "wilds"'); process.exit(1); }
+const MapGen = mapKind ? require('../src/mapgen.js') : null;
 const solo = args[0] === '--solo';
 if (solo) args = args.slice(1);
 const [levelA, levelB, gamesArg, seedArg] = args;
@@ -82,7 +88,8 @@ function run(lo, hi) {
       levels = [0, 1, 2, 3].map((n) => (seats.includes(n) ? levelA : levelB));
     }
     aSeats = seats;
-    const g = Game.createGame({ seed: seed + i, auto: true, levels: levels });
+    const g = Game.createGame({ seed: seed + i, auto: true, levels: levels,
+      map: MapGen ? MapGen.generate(seed + i) : undefined });
     const winner = Game.playToEnd(g, MAX_TURNS);
     r.turns += g.turnCount;
     if (winner < 0) {
@@ -112,7 +119,7 @@ function report(r, secs) {
     console.log(levelB + ' (B): ' + r.b + ' wins, ' + pct(r.b));
     if (r.unf) console.log('unfinished after ' + MAX_TURNS + ' turns: ' + r.unf + ' (' + levelA + ' still in: ' + r.unfA + ')');
   }
-  console.log(games + ' games, seeds ' + seed + '..' + (seed + games - 1) +
+  console.log(games + ' games' + (mapKind ? ' on ' + mapKind + ' maps' : '') + ', seeds ' + seed + '..' + (seed + games - 1) +
     ', avg ' + (r.turns / games).toFixed(0) + ' turns, ' + secs.toFixed(1) + ' s' +
     (jobs > 1 ? ' (' + jobs + ' jobs)' : ''));
 }

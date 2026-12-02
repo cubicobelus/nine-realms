@@ -12,13 +12,16 @@
  * --both also plays the other way round (one champion vs three challengers);
  * if the challenger is really better, that number drops below 25%.
  * Env SEARCH_OPTS / EXPERT_OPTS / MEDIUM_OPTS pass through to bench.js.
- * Levels are bench.js levels (easy, medium, hard, expert, expert2, leader, ...).
+ * --map wilds duels on Wilds maps. Levels are bench.js levels (easy, medium, hard, expert, expert2, leader, ...).
  */
 const { spawnSync } = require('child_process');
 const path = require('path');
 
 let args = process.argv.slice(2);
 const both = args.includes('--both');
+let mapArgs = [];
+const mi = args.indexOf('--map');
+if (mi >= 0) { mapArgs = ['--map', args[mi + 1]]; args.splice(mi, 2); }
 args = args.filter((a) => a !== '--both');
 let jobs = '16';
 const ji = args.indexOf('--jobs');
@@ -33,7 +36,7 @@ const seed = seedArg === undefined ? 1 : Number(seedArg);
 const bench = path.join(__dirname, 'bench.js');
 
 function solo(one, three) {
-  const r = spawnSync(process.execPath, [bench, '--solo', one, three, String(games), String(seed), '--jobs', jobs],
+  const r = spawnSync(process.execPath, [bench, '--solo', one, three, String(games), String(seed), '--jobs', jobs].concat(mapArgs),
     { encoding: 'utf8', env: process.env });
   if (r.status !== 0) { process.stderr.write(r.stderr || ''); process.exit(1); }
   const m = /: (\d+) wins/.exec(r.stdout);

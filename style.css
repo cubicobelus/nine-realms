@@ -172,3 +172,44 @@ button.val:hover { filter: none; }
   font-size: 11px;
   color: #777;
 }
+
+/* page tabs (Classic / Wilds) */
+#tabs {
+  position: absolute;
+  left: 260px;
+  top: 12px;
+  display: flex;
+  gap: 6px;
+}
+#tabs a {
+  padding: 5px 14px;
+  border: 1px solid #000;
+  border-bottom-width: 3px;
+  color: #000;
+  background: #fff;
+  font-size: 15px;
+  font-weight: bold;
+  text-decoration: none;
+}
+#tabs a.on { background: #000; color: #fff; }
+#tabs a:hover:not(.on) { background: #eee; }
+
+/* Wilds board: a drawn map instead of the grid */
+#board.wilds { width: 580px; height: 560px; }
+#board.wilds canvas {
+  display: block;
+  border: 2px solid #2b241c;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  background: #2f6e94;
+}
+.wilds-page { background: #f4efe2; }
+#legend .crow { font-size: 13px; line-height: 20px; font-weight: bold; white-space: nowrap; cursor: default; }
+#legend .crow:hover { background: #fff3c4; }
+#legend .crow .sw {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 1px solid #000;
+  vertical-align: -1px;
+}

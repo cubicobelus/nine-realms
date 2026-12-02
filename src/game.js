@@ -166,7 +166,9 @@
     for (;;) {
       g.states = [[], [], [], []];
       for (const t of map.tiles) {
-        const chance = g.randInt(1, 5);
+        // classic: 1 in 5 tiles is neutral space; maps with noSpace (Wilds,
+        // whose sea and peaks already block) split every realm among the four
+        const chance = map.noSpace ? g.randInt(1, 4) : g.randInt(1, 5);
         if (chance <= 4) { g.owner[t] = chance - 1; g.states[chance - 1].push(t); } else g.owner[t] = SPACE;
       }
       if (ownedConnected(map, g.owner)) break;

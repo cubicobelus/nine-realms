@@ -42,8 +42,7 @@
   window.addEventListener('resize', fit);
   fit();
 
-  // ---- static board -------------------------------------------------------
-  const tileEls = {};
+  // ---- board ---------------------------------------------------------------
   function el(tag, cls, parent) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -52,32 +51,83 @@
   }
   function place(e, x, y) { e.style.left = x + 'px'; e.style.top = y + 'px'; }
 
-  for (let i = 1; i <= 9; i++) {
-    const left = el('div', 'axis', boardEl);          // 10, 20, ... 90
-    place(left, 0, (10 - i) * T);
-    left.textContent = String(i * 10);
-    const top = el('div', 'axis', boardEl);           // 01 ... 09
-    place(top, i * T, 0);
-    top.textContent = '0' + i;
+  /* A board draws the map and reports clicks. The classic page uses the grid
+   * board below; another page can set window.NineBoard first (wilds-board.js).
+   *   makeMap(seed)                     the map for createGame (null = classic grid)
+   *   init(boardEl, onTile)             build the board; onTile(id) on a click
+   *   draw(g, map, hl)                  hl = { src, targets, pendingTo }
+   *   legend(legendEl, g, map, ownerOf) the continents key in the side panel */
+  function classicBoard() {
+    const tileEls = {};
+    let hlLayer = null;
+    return {
+      makeMap: function () { return null; },
+      init: function (root, onTile) {
+        for (let i = 1; i <= 9; i++) {
+          const left = el('div', 'axis', root);          // 10, 20, ... 90
+          place(left, 0, (10 - i) * T);
+          left.textContent = String(i * 10);
+          const top = el('div', 'axis', root);           // 01 ... 09
+          place(top, i * T, 0);
+          top.textContent = '0' + i;
+        }
+        for (const id of Game.ALL_TILES) {
+          const e = el('div', 'tile blank', root);
+          place(e, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
+          e.dataset.id = String(id);
+          tileEls[id] = e;
+        }
+        const contLayer = el('div', '', root);
+        for (const c of Game.CONTINENTS) {
+          const e = el('div', 'cont', contLayer);
+          place(e, T * (1 + 3 * c.colBlock), T * (1 + 3 * (2 - c.rowBlock)));
+          e.style.borderColor = c.color;
+        }
+        hlLayer = el('div', '', root);
+        root.addEventListener('click', function (ev) {
+          const t = ev.target.closest('.tile');
+          if (t) onTile(Number(t.dataset.id));
+        });
+      },
+      draw: function (g, map, hl) {
+        hlLayer.textContent = '';
+        for (const id of Game.ALL_TILES) {
+          const e = tileEls[id];
+          if (!g) { e.className = 'tile blank'; e.textContent = ''; continue; }
+          let o = g.owner[id];
+          if (hl.pendingTo === id) o = g.pendingConquest.attacker;
+          let cls = 'tile ' + (o >= 0 ? 'r' + o : 'space');
+          if (id === hl.src) cls += ' src';
+          e.className = cls;
+          e.textContent = o >= 0 ? String(g.troops[id]) : '';
+        }
+        for (const id of hl.targets) {
+          const h = el('div', 'hl', hlLayer);
+          place(h, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
+        }
+      },
+      legend: function (root, g, map, ownerOf) {
+        el('div', 'title', root).textContent = 'Continents';
+        const grid = el('div', 'grid', root);
+        for (const c of Game.CONTINENTS) {
+          const cell = el('div', 'cell', grid);
+          place(cell, c.colBlock * 50, (2 - c.rowBlock) * 50);
+          cell.style.borderColor = c.color;
+          cell.title = c.name;
+          const own = ownerOf[c.name];
+          cell.style.background = own === undefined ? '#fff' : NATION_CSS[own];
+          cell.style.color = own === undefined ? '#000' : '#fff';
+          cell.textContent = '+' + c.bonus;
+        }
+      },
+    };
   }
-  for (const id of Game.ALL_TILES) {
-    const e = el('div', 'tile blank', boardEl);
-    place(e, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
-    e.dataset.id = String(id);
-    tileEls[id] = e;
-  }
-  const contLayer = el('div', '', boardEl);
-  for (const c of Game.CONTINENTS) {
-    const e = el('div', 'cont', contLayer);
-    place(e, T * (1 + 3 * c.colBlock), T * (1 + 3 * (2 - c.rowBlock)));
-    e.style.borderColor = c.color;
-  }
-  const hlLayer = el('div', '', boardEl);
 
-  boardEl.addEventListener('click', function (ev) {
-    const t = ev.target.closest('.tile');
-    if (!t || !g || g.auto) return;
-    Game.clickTile(g, Number(t.dataset.id));
+  const board = window.NineBoard || classicBoard();
+  const map = board.makeMap(seed);
+  board.init(boardEl, function (id) {
+    if (!g || g.auto) return;
+    Game.clickTile(g, id);
     render();
   });
 
@@ -96,7 +146,7 @@
   function startGame(mode) {
     g = Game.createGame({
       seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
-      log: function (m) { console.log(m); },
+      log: function (m) { console.log(m); }, map: map || undefined,
     });
     Game.beginGame(g);
     if (g.auto) schedule();
@@ -183,27 +233,14 @@
 
   // ---- drawing ------------------------------------------------------------
   function renderTiles() {
-    const targets = g && g.phase === 'attackTo' ? Game.attackTargets(g) : [];
-    let src = null;
+    const hl = { src: null, targets: [], pendingTo: null };
     if (g) {
-      if (g.sel !== null && g.phase !== 'attackFrom' && g.phase !== 'fortifyFrom') src = g.sel;
-      else if (g.pendingConquest) src = g.pendingConquest.from;
+      if (g.phase === 'attackTo') hl.targets = Game.attackTargets(g);
+      if (g.sel !== null && g.phase !== 'attackFrom' && g.phase !== 'fortifyFrom') hl.src = g.sel;
+      else if (g.pendingConquest) hl.src = g.pendingConquest.from;
+      if (g.pendingConquest) hl.pendingTo = g.pendingConquest.to;
     }
-    hlLayer.textContent = '';
-    for (const id of Game.ALL_TILES) {
-      const e = tileEls[id];
-      if (!g) { e.className = 'tile blank'; e.textContent = ''; continue; }
-      let o = g.owner[id];
-      if (g.pendingConquest && id === g.pendingConquest.to) o = g.pendingConquest.attacker;
-      let cls = 'tile ' + (o >= 0 ? 'r' + o : 'space');
-      if (id === src) cls += ' src';
-      e.className = cls;
-      e.textContent = o >= 0 ? String(g.troops[id]) : '';
-    }
-    for (const id of targets) {
-      const h = el('div', 'hl', hlLayer);
-      place(h, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
-    }
+    board.draw(g, map, hl);
   }
 
   function renderPanel() {
@@ -230,18 +267,7 @@
 
     const ownerOf = {};
     for (let n = 0; n < 4; n++) for (const c of Game.ownedContinents(g, n)) ownerOf[c.name] = n;
-    el('div', 'title', legendEl).textContent = 'Continents';
-    const grid = el('div', 'grid', legendEl);
-    for (const c of Game.CONTINENTS) {
-      const cell = el('div', 'cell', grid);
-      place(cell, c.colBlock * 50, (2 - c.rowBlock) * 50);
-      cell.style.borderColor = c.color;
-      cell.title = c.name;
-      const own = ownerOf[c.name];
-      cell.style.background = own === undefined ? '#fff' : NATION_CSS[own];
-      cell.style.color = own === undefined ? '#000' : '#fff';
-      cell.textContent = '+' + c.bonus;
-    }
+    board.legend(legendEl, g, map, ownerOf);
   }
 
   function eventText(ev) {
