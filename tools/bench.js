@@ -17,7 +17,9 @@
  * SEARCH_OPTS.wLeader).
  * --jobs N splits the games over N worker processes; the result is the same
  * as a single process for the same seed.
- * Env MEDIUM_OPTS, EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches.
+ * Env MEDIUM_OPTS, EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches
+ * for every seat. Env A_OPTS (JSON, e.g. {"SEARCH_OPTS":{"depth":12}}) applies only
+ * during the turns of levelA's seats, so a duel can test one side's settings.
  */
 const Game = require('../src/game.js');
 const Bots = require('../src/bots.js');
@@ -29,6 +31,26 @@ if (process.env.SEARCH_OPTS) Object.assign(Search.SEARCH_OPTS, JSON.parse(proces
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
 const BENCH_LEVELS = LEVELS.concat('expert1', 'expert2', 'search', 'leader', 'sweeper', 'hunter');
 const MAX_TURNS = 3000;
+
+// A_OPTS: settings swapped in for levelA's seats only, restored after each turn.
+const OPT_OBJECTS = { MEDIUM_OPTS: Bots.MEDIUM_OPTS, EXPERT_OPTS: Bots.EXPERT_OPTS,
+  HUNTER_OPTS: Bots.HUNTER_OPTS, SEARCH_OPTS: Search.SEARCH_OPTS };
+let aSeats = [];
+if (process.env.A_OPTS) {
+  const over = JSON.parse(process.env.A_OPTS);
+  for (const k of Object.keys(over)) if (!OPT_OBJECTS[k]) throw new Error('A_OPTS: unknown ' + k);
+  Game.setBotRunner(function (g, n) {
+    if (!aSeats.includes(n)) { Bots.botTurn(g, n); return; }
+    const saved = {};
+    for (const k of Object.keys(over)) {
+      saved[k] = Object.assign({}, OPT_OBJECTS[k]);
+      Object.assign(OPT_OBJECTS[k], over[k]);
+    }
+    try { Bots.botTurn(g, n); } finally {
+      for (const k of Object.keys(saved)) Object.assign(OPT_OBJECTS[k], saved[k]);
+    }
+  });
+}
 
 let args = process.argv.slice(2);
 let jobs = 1;
@@ -59,6 +81,7 @@ function run(lo, hi) {
       seats = i % 2 === 0 ? [0, 2] : [1, 3];
       levels = [0, 1, 2, 3].map((n) => (seats.includes(n) ? levelA : levelB));
     }
+    aSeats = seats;
     const g = Game.createGame({ seed: seed + i, auto: true, levels: levels });
     const winner = Game.playToEnd(g, MAX_TURNS);
     r.turns += g.turnCount;
