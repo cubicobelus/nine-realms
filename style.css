@@ -36,6 +36,15 @@ h1 {
   overflow: hidden;
 }
 
+#round {
+  position: absolute;
+  right: 40px;
+  top: 6px;
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 40px;
+}
+
 #board {
   position: absolute;
   left: 40px;

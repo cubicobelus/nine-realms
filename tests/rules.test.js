@@ -371,6 +371,25 @@ test('medium games never stall: every medium vs medium and medium vs easy game e
   }
 });
 
+test('round counter: 1 on the first turn, +1 each pass through the nations still in', () => {
+  const g = Game.createGame({ seed: 11, auto: true, levels: ['easy', 'easy', 'easy', 'easy'] });
+  assert.equal(g.round, 0);
+  Game.stepTurn(g);
+  assert.equal(g.round, 1);
+  for (let i = 0; i < 3; i++) Game.stepTurn(g);
+  assert.equal(g.round, 1, 'blue, orange, green are still round 1');
+  Game.stepTurn(g);
+  assert.equal(g.round, 2);
+  // with blue and green out, red then orange make a round
+  const h = Game.createGame({ seed: 11, auto: true, levels: ['easy', 'easy', 'easy', 'easy'] });
+  h.states[1] = []; h.states[3] = [];
+  Game.stepTurn(h); Game.stepTurn(h);
+  assert.deepEqual([h.current, h.round], [2, 1]);
+  Game.stepTurn(h);
+  assert.deepEqual([h.current, h.round], [0, 2]);
+  assert.equal(Game.cloneGame(h, 1).round, 2);
+});
+
 test('bot actions emit events', () => {
   const g = Game.createGame({ seed: 3, auto: true, levels: ['easy', 'medium', 'hard', 'expert'] });
   Game.beginGame(g);

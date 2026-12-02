@@ -122,6 +122,7 @@
       states: [[], [], [], []],
       current: 3,            // advanced to 0 (red) on the first step
       turnCount: 0,
+      round: 0,              // 1 on red's first turn; +1 each time play passes the top of the order
       phase: 'start',        // start | reinforce | actions | attackFrom | attackTo |
                              // fortifyFrom | fortifyTo | picker | bots | over
       sel: null,             // selected source tile while choosing a target
@@ -170,7 +171,7 @@
       owner: g.owner.slice(),
       troops: g.troops.slice(),
       states: [g.states[0].slice(), g.states[1].slice(), g.states[2].slice(), g.states[3].slice()],
-      current: g.current, turnCount: g.turnCount,
+      current: g.current, turnCount: g.turnCount, round: g.round,
       phase: 'bots', sel: null, pool: 0, attackLocked: false, picker: null,
       pendingConquest: null, over: g.over, result: g.result, statusLines: [],
     };
@@ -356,9 +357,11 @@
   function setBotRunner(fn) { botRunner = fn; }
 
   function advanceTurn(g) {
+    const prev = g.current;
     do {
       g.current = (g.current + 1) % 4;
     } while (g.states[g.current].length === 0);
+    if (g.current <= prev) g.round++;      // wrapped past the last nation still in
     g.turnCount++;
   }
 

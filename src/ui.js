@@ -15,7 +15,7 @@
   const $ = (id) => document.getElementById(id);
   const stage = $('stage'), statusEl = $('status'), boardEl = $('board');
   const nationsEl = $('nations'), legendEl = $('legend'), modesEl = $('modes');
-  const barEl = $('bar'), seedEl = $('seed');
+  const barEl = $('bar'), seedEl = $('seed'), roundEl = $('round');
 
   // ---- seed ---------------------------------------------------------------
   function readSeed() {
@@ -272,6 +272,7 @@
 
   function render() {
     renderMoves();
+    roundEl.textContent = g && g.round > 0 ? 'Round ' + g.round : '';
     statusEl.textContent = '';
     const lines = g ? g.statusLines : ['Pick a mode to begin.'];
     for (const l of lines) el('div', '', statusEl).textContent = l;
