@@ -12,7 +12,9 @@
  * Solo mode: one seat plays <level>, the other three play <others>. The solo
  * seat rotates (game i -> seat i % 4). Also accepts the bench-only levels
  * "sweeper", "hunter", "expert1" (first Expert), "expert2" (the one-pass
- * Expert before the search) and "search" (the plan search).
+ * Expert before the search), "search" (the plan search) and "leader" (the plan
+ * search that also counts the strongest rival's share against itself,
+ * SEARCH_OPTS.wLeader).
  * --jobs N splits the games over N worker processes; the result is the same
  * as a single process for the same seed.
  * Env MEDIUM_OPTS, EXPERT_OPTS, HUNTER_OPTS, SEARCH_OPTS (JSON) override the switches.
@@ -25,7 +27,7 @@ if (process.env.MEDIUM_OPTS) Object.assign(Bots.MEDIUM_OPTS, JSON.parse(process.
 if (process.env.HUNTER_OPTS) Object.assign(Bots.HUNTER_OPTS, JSON.parse(process.env.HUNTER_OPTS));
 if (process.env.SEARCH_OPTS) Object.assign(Search.SEARCH_OPTS, JSON.parse(process.env.SEARCH_OPTS));
 const LEVELS = ['easy', 'medium', 'hard', 'expert'];
-const BENCH_LEVELS = LEVELS.concat('expert1', 'expert2', 'search', 'sweeper', 'hunter');
+const BENCH_LEVELS = LEVELS.concat('expert1', 'expert2', 'search', 'leader', 'sweeper', 'hunter');
 const MAX_TURNS = 3000;
 
 let args = process.argv.slice(2);

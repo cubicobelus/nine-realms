@@ -30,6 +30,7 @@
     wElim: 0.08,      // per enemy eliminated during the look-ahead
     wCont: 0.01,      // per continent bonus point held
     winValue: 2.0, deadValue: -1.0,
+    wLeader: 1.0,     // bench level 'leader' only: minus this x the strongest rival's share
   };
 
   const now = (typeof performance !== 'undefined' && performance.now)
@@ -47,7 +48,7 @@
     return { S: S, total: total };
   }
 
-  function evaluate(g, n, deadBefore) {
+  function evaluate(g, n, deadBefore, wLeader) {
     if (!g.states[n].length) return SEARCH_OPTS.deadValue;
     let alive = 0;
     for (let m = 0; m < 4; m++) if (g.states[m].length) alive++;
@@ -56,6 +57,11 @@
     let v = st.S[n] / st.total;
     v += SEARCH_OPTS.wElim * ((4 - alive) - deadBefore);
     v += SEARCH_OPTS.wCont * Game.continentBonusFor(g, n);
+    if (wLeader) {
+      let top = 0;
+      for (let m = 0; m < 4; m++) if (m !== n) top = Math.max(top, st.S[m] / st.total);
+      v -= wLeader * top;
+    }
     return v;
   }
 
@@ -178,7 +184,7 @@
 
   const ROLL_LEVELS = ['rollout', 'rollout', 'rollout', 'rollout'];
 
-  function rollout(g, n, plan, seed, deadBefore, depth) {
+  function rollout(g, n, plan, seed, deadBefore, depth, wLeader) {
     const c = Game.cloneGame(g, seed);
     c.levels = ROLL_LEVELS;
     applyPlan(c, n, plan);
@@ -187,7 +193,7 @@
       c.turnCount++;
       Bots.botTurn(c, c.current);
     }
-    return evaluate(c, n, deadBefore);
+    return evaluate(c, n, deadBefore, wLeader);
   }
 
   const stats = { turns: 0, ms: 0, maxMs: 0, rollouts: 0 };
@@ -198,6 +204,7 @@
     const plans = buildPlans(g, n, O.plans);
     if (!plans) { Bots.internals.botTurnAs(g, n, 'expert2'); return; }
     let best = plans[0];
+    const wLeader = g.levels[n] === 'leader' ? O.wLeader : 0;
     if (plans.length > 1) {
       const base = Math.floor(g.rng() * 4294967296) >>> 0;
       let deadBefore = 0;
@@ -208,7 +215,7 @@
       for (let k = 0; k < O.rollouts; k++) {
         const seed = (base + Math.imul(k + 1, 0x9E3779B1)) >>> 0;
         for (const i of alive) {
-          sum[i] += rollout(g, n, plans[i], seed, deadBefore, O.depth);
+          sum[i] += rollout(g, n, plans[i], seed, deadBefore, O.depth, wLeader);
           cnt[i]++;
           stats.rollouts++;
         }

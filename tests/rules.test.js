@@ -528,3 +528,18 @@ test('a full game with 4 search Experts finishes', () => {
     assert.deepEqual([0, 1, 2, 3].filter((n) => g.states[n].length > 0), [w]);
   });
 });
+
+test('leader search: the strongest rival counts against the score, only for the leader level', () => {
+  const g = blankGame(3);
+  give(g, 0, [11, 12, 13], 5);
+  give(g, 1, [15, 16, 17], 20);              // one big rival
+  give(g, 2, [31, 32], 2);
+  const plain = Search.evaluate(g, 0, 0);
+  const lead = Search.evaluate(g, 0, 0, 1.0);
+  assert.ok(lead < plain, 'a strong rival lowers the score');
+  const h = Game.createGame({ seed: 21, auto: true, levels: ['leader', 'expert', 'expert', 'expert'] });
+  withSearch({ plans: 4, rollouts: 2, depth: 4 }, () => {
+    const w = Game.playToEnd(h, 3000);
+    assert.ok(w >= 0);
+  });
+});

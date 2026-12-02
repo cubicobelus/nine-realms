@@ -979,7 +979,7 @@
   // ---- one full bot turn --------------------------------------------------
   function botTurn(g, n) {
     const level = g.levels[n];
-    if ((level === 'expert' || level === 'search') && NineBots.searchHook && g.states[n].length > 0) {
+    if ((level === 'expert' || level === 'search' || level === 'leader') && NineBots.searchHook && g.states[n].length > 0) {
       NineBots.searchHook(g, n);
       return;
     }
@@ -988,9 +988,10 @@
 
   function botTurnAs(g, n, level) {
     const list = g.states[n];
-    // 'expert' searches when search.js is loaded; 'expert2' is the frozen
+    // 'expert' searches when search.js is loaded ('leader' = the bench-only
+    // search that also scores how strong the leading rival is); 'expert2' is the frozen
     // one-pass Expert; 'rollout' is the cheap version used inside the search.
-    if (level === 'expert2' || level === 'search') level = 'expert';
+    if (level === 'expert2' || level === 'search' || level === 'leader') level = 'expert';
     if (list.length > 0) {
       const reinforcements = Game.calculateReinforcements(g, n);
       if (!g.quiet) {
