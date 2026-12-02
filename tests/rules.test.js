@@ -609,3 +609,51 @@ test('attack targets follow the map links on a non-grid map', () => {
   g.sel = 0;
   assert.deepEqual(Game.attackTargets(g).sort((a, b) => a - b), [1, 15]);
 });
+
+// ---- Wilds maps -----------------------------------------------------------------
+const MapGen = require('../src/mapgen.js');
+
+test('wilds maps: same seed same map, every realm reachable, links two-way', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const m = MapGen.generate(seed);
+    const again = MapGen.generate(seed);
+    assert.deepEqual(m.nbrs, again.nbrs, 'seed ' + seed + ' repeats');
+    assert.deepEqual(m.names, again.names);
+    assert.ok(m.size >= 30 && m.size <= 60, 'realm count ' + m.size);
+    for (const t of m.tiles) for (const nb of m.nbrs[t]) assert.ok(m.nbrs[nb].indexOf(t) >= 0);
+    const seen = new Set([0]), stack = [0];
+    while (stack.length) for (const nb of m.nbrs[stack.pop()]) if (!seen.has(nb)) { seen.add(nb); stack.push(nb); }
+    assert.equal(seen.size, m.size, 'seed ' + seed + ' connected');
+    assert.equal(new Set(m.names).size, m.size, 'names unique');
+  }
+});
+
+test('wilds maps: continents cover every realm once, at least 3 realms each, bonus 2+', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const m = MapGen.generate(seed);
+    const all = [];
+    for (const c of m.continents) {
+      assert.ok(c.tiles.length >= 3, 'seed ' + seed + ' ' + c.name);
+      assert.ok(c.bonus >= 2);
+      all.push(...c.tiles);
+    }
+    assert.deepEqual(all.sort((a, b) => a - b), m.tiles);
+  }
+});
+
+test('wilds maps: the badge point of each realm lies inside it', () => {
+  const m = MapGen.generate(3), w = m.wilds;
+  for (const t of m.tiles) {
+    const [x, y] = w.centroid[t];
+    assert.equal(w.cells[Math.floor(y / w.CELL) * w.GW + Math.floor(x / w.CELL)], t);
+  }
+});
+
+test('wilds games: every realm is dealt to a nation, games finish, names in messages', () => {
+  const m = MapGen.generate(11);
+  const g = Game.createGame({ seed: 11, map: m, auto: true, levels: ['hard', 'medium', 'easy', 'hard'] });
+  for (const t of m.tiles) assert.ok(g.owner[t] >= 0, 'no neutral space on wilds');
+  assert.equal(Game.tileName(g, 0), m.names[0]);
+  assert.equal(Game.tileName(Game.createGame({ seed: 1 }), 45), '45');
+  assert.ok(Game.playToEnd(g, 3000) >= 0);
+});

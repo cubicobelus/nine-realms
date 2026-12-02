@@ -216,7 +216,7 @@
         if (t < 0) { canvas.title = ''; return; }
         const c = map.continents[map.wilds.contOf[t]];
         const g = last.g;
-        let s = 'Realm ' + t + ' in ' + c.name + ' (+' + c.bonus + ')';
+        let s = map.names[t] + ' in ' + c.name + ' (+' + c.bonus + ')';
         if (g && g.owner[t] >= 0) s += ': ' + Game.NAMES[g.owner[t]] + ', ' + g.troops[t] + ' troops';
         canvas.title = s;
       });

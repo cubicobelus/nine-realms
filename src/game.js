@@ -236,6 +236,11 @@
     return total < 3 ? 3 : total;
   }
 
+  // A tile's name for messages: the map's own name for it, or its number.
+  function tileName(g, t) {
+    return g.map.names ? g.map.names[t] : String(t);
+  }
+
   function totalTroops(g, n) {
     let s = 0;
     for (const t of g.states[n]) s += g.troops[t];
@@ -603,7 +608,7 @@
     g.troops[tile] += amount;
     g.pool -= amount;
     g.emit({ type: 'place', nation: g.current, tile: tile, amount: amount });
-    setStatus(g, 'Placed ' + amount + ' troop(s) on ' + tile + '.');
+    setStatus(g, 'Placed ' + amount + ' troop(s) on ' + tileName(g, tile) + '.');
     if (g.pool <= 0) promptActions(g); else promptReinforce(g);
   }
 
@@ -611,7 +616,7 @@
     g.troops[from] -= amount;
     g.troops[to] += amount;
     g.emit({ type: 'move', nation: g.current, from: from, to: to, amount: amount });
-    setStatus(g, 'Moved ' + amount + ' troop(s) from ' + from + ' to ' + to + '.');
+    setStatus(g, 'Moved ' + amount + ' troop(s) from ' + tileName(g, from) + ' to ' + tileName(g, to) + '.');
     promptActions(g);
   }
 
@@ -738,7 +743,7 @@
 
   const NineGame = {
     NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
-    ALL_TILES: ALL_TILES, SPACE: SPACE, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
+    ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
     createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
     ownedContinents: ownedContinents, continentBonusFor: continentBonusFor,

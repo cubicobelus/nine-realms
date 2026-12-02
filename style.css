@@ -213,3 +213,6 @@ button.val:hover { filter: none; }
   border: 1px solid #000;
   vertical-align: -1px;
 }
+/* realm names are longer than tile numbers */
+.wilds-page #moves { width: 290px; }
+.wilds-page #moves .line { font-size: 12px; line-height: 16px; white-space: normal; margin-bottom: 3px; }

@@ -273,13 +273,14 @@
   function eventText(ev) {
     const NAMES = Game.NAMES;
     const me = NAMES[ev.nation];
+    const nm = (t) => Game.tileName(g, t);
     switch (ev.type) {
       case 'attack':
         return ev.conquered
-          ? me + ' took ' + ev.to + ' from ' + NAMES[ev.defender] + ' (lost ' + ev.lost + ')'
-          : me + ' failed at ' + ev.to + ' (lost ' + ev.lost + ')';
-      case 'place': return me + ' placed ' + ev.amount + ' on ' + ev.tile;
-      case 'move': return me + ' moved ' + ev.amount + ': ' + ev.from + ' -> ' + ev.to;
+          ? me + ' took ' + nm(ev.to) + ' from ' + NAMES[ev.defender] + ' (lost ' + ev.lost + ')'
+          : me + ' failed at ' + nm(ev.to) + ' (lost ' + ev.lost + ')';
+      case 'place': return me + ' placed ' + ev.amount + ' on ' + nm(ev.tile);
+      case 'move': return me + ' moved ' + ev.amount + ': ' + nm(ev.from) + ' -> ' + nm(ev.to);
       case 'eliminate': return me + ' eliminated ' + NAMES[ev.defender];
     }
     return '';

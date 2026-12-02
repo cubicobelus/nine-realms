@@ -35,6 +35,11 @@
     '#b8860b', '#24408e', '#7a1f2b', '#4d7a2a', '#a0522d', '#3d6e8f'];
   const SYL1 = ['Ash', 'Bor', 'Cael', 'Dun', 'Eld', 'Fen', 'Gal', 'Hol', 'Ister', 'Kel', 'Lor',
     'Mor', 'Nor', 'Oak', 'Pell', 'Quar', 'Rav', 'Sel', 'Thorn', 'Ul', 'Vale', 'Wyn', 'Yar'];
+  const PRE = ['Alder', 'Bracken', 'Briar', 'Cold', 'Crow', 'Dusk', 'Elm', 'Fallow', 'Gorse', 'Grey',
+    'Hawk', 'High', 'Iron', 'Kings', 'Lark', 'Low', 'Mill', 'Moss', 'North', 'Pine', 'Red', 'Rook',
+    'Salt', 'South', 'Stag', 'Stone', 'Swan', 'Thistle', 'West', 'Wolf', 'Yew'];
+  const POST = ['ford', 'by', 'ton', 'wick', 'stead', 'combe', 'field', 'hurst', 'ley', 'mouth',
+    'bridge', 'dale', 'brook', 'well', 'hold', 'stow', 'thorpe', 'barrow'];
   const SYL2 = ['wood', 'mere', 'reach', 'moor', 'fell', 'gate', 'holm', 'march', 'shire',
     'crest', 'fen', 'deep', 'wold', 'mark', 'strand', 'haven', 'ridge', 'vale'];
 
@@ -289,11 +294,21 @@
       tiles.push(t);
       sides.push(coast[t] ? nb[t].concat(-1) : nb[t].slice());
     }
+    // Realm names from their own random stream, so names never change the map.
+    const nrand = Game.mulberry32((s ^ 0x5bd1e995) >>> 0);
+    const names = [];
+    for (let t = 0; t < N; t++) {
+      let name;
+      do { name = PRE[Math.floor(nrand() * PRE.length)] + POST[Math.floor(nrand() * POST.length)]; } while (used.has(name));
+      used.add(name);
+      names.push(name);
+    }
     const valid = new Uint8Array(N).fill(1);
     const map = Game.finishMap({
       name: 'wilds', size: N, tiles: tiles, valid: valid, sides: sides,
       continents: continents, grid: false, noSpace: true,
     });
+    map.names = names;
     map.wilds = {
       W: W, H: H, CELL: CELL, GW: GW, GH: GH, cells: cells, height: height,
       centroid: centroid, lanes: lanes, coast: coast, contOf: Array.from(contOf),
