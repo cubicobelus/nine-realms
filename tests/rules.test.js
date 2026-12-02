@@ -543,3 +543,69 @@ test('leader search: the strongest rival counts against the score, only for the 
     assert.ok(w >= 0);
   });
 });
+
+// ---- any map shape -----------------------------------------------------------
+// A small irregular map: 30 tiles on a ring, every third tile also linked across,
+// ragged sides (some tiles have an open coast side), four continents of 7-8 tiles.
+function ringMap() {
+  const N = 30, sides = [];
+  for (let t = 0; t < N; t++) {
+    const s = [(t + 1) % N, (t + N - 1) % N];
+    if (t % 3 === 0) s.push((t + 15) % N);
+    if (t % 4 === 0) s.push(-1);                 // coast
+    sides.push(s);
+  }
+  // make links two-way
+  for (let t = 0; t < N; t++) for (const nb of sides[t]) if (nb >= 0 && sides[nb].indexOf(t) < 0) sides[nb].push(t);
+  const tiles = [];
+  for (let t = 0; t < N; t++) tiles.push(t);
+  const valid = new Uint8Array(N).fill(1);
+  const continents = [[0, 8], [8, 15], [15, 23], [23, 30]].map(([a, b], i) => ({
+    name: 'Region ' + (i + 1), color: 'gray', tiles: tiles.slice(a, b) }));
+  return Game.finishMap({ name: 'ring', size: N, tiles: tiles, valid: valid, sides: sides, continents: continents });
+}
+
+test('the classic grid map has the old neighbour order and continent bonuses', () => {
+  const m = Game.GRID;
+  assert.deepEqual(m.sides[11], [12, -1, 21, -1]);
+  assert.deepEqual(m.nbrs[55], [56, 54, 65, 45]);
+  assert.deepEqual(m.continents.map((c) => c.bonus), Game.CONTINENTS.map((c) => c.bonus));
+  assert.equal(m.tiles.length, 81);
+});
+
+test('a non-grid map: continent bonuses come from border edges', () => {
+  const m = ringMap();
+  for (const c of m.continents) assert.ok(c.bonus >= 2);
+  // links are two-way
+  for (const t of m.tiles) for (const nb of m.nbrs[t]) assert.ok(m.nbrs[nb].indexOf(t) >= 0);
+});
+
+test('every bot level plays full games on a non-grid map with consistent books', () => {
+  const m = ringMap();
+  for (const level of ['easy', 'medium', 'hard', 'expert2']) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const g = Game.createGame({ seed: seed, auto: true, map: m, levels: [level, level, level, level] });
+      Game.beginGame(g);
+      for (let i = 0; i < 400 && !g.over; i++) {
+        Game.stepTurn(g);
+        for (let n = 0; n < 4; n++) for (const t of g.states[n]) { assert.equal(g.owner[t], n); assert.ok(g.troops[t] >= 1); }
+      }
+    }
+  }
+  withSearch({ plans: 4, rollouts: 2, depth: 4 }, () => {
+    const g = Game.createGame({ seed: 7, auto: true, map: m, levels: ['expert', 'hard', 'medium', 'easy'] });
+    assert.ok(Game.playToEnd(g, 3000) >= 0);
+  });
+});
+
+test('attack targets follow the map links on a non-grid map', () => {
+  const m = ringMap();
+  const g = Game.createGame({ seed: 3, map: m });
+  for (const t of m.tiles) { g.owner[t] = Game.SPACE; g.troops[t] = 0; }
+  g.states = [[], [], [], []];
+  give(g, 0, [0], 10);
+  give(g, 1, [15, 1], 2);                      // 15 is linked across the ring to 0
+  give(g, 2, [5], 2);                          // not next to 0
+  g.sel = 0;
+  assert.deepEqual(Game.attackTargets(g).sort((a, b) => a - b), [1, 15]);
+});

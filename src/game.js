@@ -3,7 +3,10 @@
  * Classic script: attaches NineGame to window in a browser, and exports the
  * same object under Node (module.exports) so bots and tests can run headless.
  *
- * Tiles are numbered row*10+col, rows and columns 1..9, row 1 at the bottom.
+ * The rules run on a map object (g.map): tile ids, each tile's neighbours,
+ * and continents. The classic board is GRID: tiles numbered row*10+col, rows
+ * and columns 1..9, row 1 at the bottom. Any map with the same fields works
+ * (see makeGridMap for the fields).
  * owner[t] is 0..3 (red, blue, orange, green), -1 for neutral space, -2 for
  * ids that are not on the board. states[n] is the ordered territory list of
  * nation n (order matters for bot tie-breaking, as in the original).
@@ -45,40 +48,60 @@
     };
   }
 
-  // ---- continents (fixed layout, bonuses from border edges) ---------------
-  function buildContinents() {
-    const list = [];
+  // ---- maps ---------------------------------------------------------------
+  /* A map is { name, size, tiles, valid, sides, nbrs, continents, grid }:
+   *   size        length of the owner/troops arrays (tile ids are 0..size-1)
+   *   tiles       playable tile ids, in the order the start split walks them
+   *   valid[t]    1 for a playable tile
+   *   sides[t]    the tile's sides in a fixed order; a neighbour id, or -1
+   *               for an open side (board edge, coast). Easy picks a random
+   *               side; exposure counts sides not owned by the nation.
+   *   nbrs[t]     the playable neighbours (sides without the -1s, same order)
+   *   continents  [{ name, color, tiles, bonus, ... }]
+   * Continent bonus = max(2, floor(border edges / 2)). */
+  function finishMap(m) {
+    m.nbrs = [];
+    for (let t = 0; t < m.size; t++) m.nbrs.push(m.sides[t] ? m.sides[t].filter((x) => x >= 0) : []);
+    for (const c of m.continents) {
+      if (c.bonus !== undefined) continue;
+      const set = new Set(c.tiles);
+      let edges = 0;
+      for (const t of c.tiles) for (const nb of m.nbrs[t]) if (!set.has(nb)) edges++;
+      c.bonus = Math.max(2, Math.floor(edges / 2));
+    }
+    return m;
+  }
+
+  // The classic 9x9 board: neighbours in the order +1, -1, +10, -10.
+  function makeGridMap() {
+    const tiles = [];
+    for (let i = 0; i < 91; i++) if (i % 10) tiles.push(i + 10);
+    const valid = new Uint8Array(100);
+    for (const t of tiles) valid[t] = 1;
+    const sides = [];
+    for (let t = 0; t < 100; t++) {
+      sides.push(valid[t] ? DIRS.map((d) => (isValidTerritory(t + d) ? t + d : -1)) : null);
+    }
+    const continents = [];
     for (let rb = 0; rb < 3; rb++) {
       for (let cb = 0; cb < 3; cb++) {
-        const tiles = [];
+        const ct = [];
         for (let r = rb * 3 + 1; r < rb * 3 + 4; r++) {
-          for (let c = cb * 3 + 1; c < cb * 3 + 4; c++) tiles.push(r * 10 + c);
-        }
-        const set = new Set(tiles);
-        let edges = 0;
-        for (const t of tiles) {
-          for (const d of DIRS) {
-            const nb = t + d;
-            if (isValidTerritory(nb) && !set.has(nb)) edges++;
-          }
+          for (let c = cb * 3 + 1; c < cb * 3 + 4; c++) ct.push(r * 10 + c);
         }
         const name = CONTINENT_NAMES[rb][cb];
-        list.push({
-          name: name, color: CONTINENT_COLORS[name], tiles: tiles,
-          bonus: Math.max(2, Math.floor(edges / 2)), rowBlock: rb, colBlock: cb,
-        });
+        continents.push({ name: name, color: CONTINENT_COLORS[name], tiles: ct, rowBlock: rb, colBlock: cb });
       }
     }
-    return list;
+    return finishMap({ name: 'classic', size: 100, tiles: tiles, valid: valid, sides: sides,
+      continents: continents, grid: true });
   }
-  const CONTINENTS = buildContinents();
+  const GRID = makeGridMap();
+  const CONTINENTS = GRID.continents;
+  const ALL_TILES = GRID.tiles;
 
-  // ---- game creation ------------------------------------------------------
-  const ALL_TILES = [];
-  for (let i = 0; i < 91; i++) if (i % 10) ALL_TILES.push(i + 10);
-
-  function ownedConnected(owner) {
-    const tiles = ALL_TILES.filter((t) => owner[t] >= 0);
+  function ownedConnected(map, owner) {
+    const tiles = map.tiles.filter((t) => owner[t] >= 0);
     if (!tiles.length) return false;
     const seen = new Set();
     const stack = [tiles[0]];
@@ -86,22 +109,24 @@
       const cur = stack.pop();
       if (seen.has(cur)) continue;
       seen.add(cur);
-      for (const d of DIRS) {
-        const nb = cur + d;
-        if (isValidTerritory(nb) && owner[nb] >= 0 && !seen.has(nb)) stack.push(nb);
+      for (const nb of map.nbrs[cur]) {
+        if (owner[nb] >= 0 && !seen.has(nb)) stack.push(nb);
       }
     }
     return seen.size === tiles.length;
   }
 
   /* opts: seed (number), level ('easy'|'medium'|'hard'|'expert'),
-   *       auto (true: all four nations are bots), log (function). */
+   *       auto (true: all four nations are bots), log (function),
+   *       map (a map object; default GRID, the classic board). */
   function createGame(opts) {
     opts = opts || {};
     const seed = (opts.seed === undefined ? Math.floor(Math.random() * 4294967296) : opts.seed) >>> 0;
     const rng = mulberry32(seed);
+    const map = opts.map || GRID;
     const g = {
       seed: seed,
+      map: map,
       rng: rng,
       rand: function () { return rng(); },
       randInt: function (a, b) { return a + Math.floor(rng() * (b - a + 1)); },
@@ -117,8 +142,8 @@
       auto: !!opts.auto,
       level: opts.auto ? 'expert' : (opts.level || 'medium'),
       levels: null,
-      owner: new Int8Array(100).fill(OFF),
-      troops: new Array(100).fill(0),
+      owner: new Int8Array(map.size).fill(OFF),
+      troops: new Array(map.size).fill(0),
       states: [[], [], [], []],
       current: 3,            // advanced to 0 (red) on the first step
       turnCount: 0,
@@ -140,11 +165,11 @@
     // Map: regenerate until every owned tile is 4-connected.
     for (;;) {
       g.states = [[], [], [], []];
-      for (const t of ALL_TILES) {
+      for (const t of map.tiles) {
         const chance = g.randInt(1, 5);
         if (chance <= 4) { g.owner[t] = chance - 1; g.states[chance - 1].push(t); } else g.owner[t] = SPACE;
       }
-      if (ownedConnected(g.owner)) break;
+      if (ownedConnected(map, g.owner)) break;
     }
     for (let n = 0; n < 4; n++) {
       for (const t of g.states[n]) g.troops[t] = g.choice(START_TROOPS);
@@ -167,6 +192,7 @@
       log: noop, onEvent: null, events: [], emit: noop,
       quiet: true,
       auto: true,
+      map: g.map,
       level: g.level, levels: g.levels,
       owner: g.owner.slice(),
       troops: g.troops.slice(),
@@ -184,7 +210,7 @@
   // ---- queries ------------------------------------------------------------
   function ownedContinents(g, n) {
     const out = [];
-    for (const c of CONTINENTS) {
+    for (const c of g.map.continents) {
       const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
       if (needed.length && needed.every((t) => g.owner[t] === n)) out.push(c);
     }
@@ -223,25 +249,23 @@
       if (cur === b) return true;
       if (seen.has(cur)) continue;
       seen.add(cur);
-      for (const d of DIRS) {
-        const nb = cur + d;
-        if (isValidTerritory(nb) && g.owner[nb] === n && !seen.has(nb)) stack.push(nb);
+      for (const nb of g.map.nbrs[cur]) {
+        if (g.owner[nb] === n && !seen.has(nb)) stack.push(nb);
       }
     }
     return false;
   }
 
-  function adjacent(a, b) {
-    return b === a + 1 || b === a - 1 || b === a + 10 || b === a - 10;
+  function adjacent(g, a, b) {
+    return g.map.nbrs[a].indexOf(b) >= 0;
   }
 
   // Tiles the player could attack from the selected source.
   function attackTargets(g) {
     if (g.sel === null) return [];
     const out = [];
-    for (const d of DIRS) {
-      const nb = g.sel + d;
-      if (isValidTerritory(nb) && g.owner[nb] >= 1) out.push(nb);
+    for (const nb of g.map.nbrs[g.sel]) {
+      if (g.owner[nb] >= 1) out.push(nb);
     }
     return out;
   }
@@ -388,10 +412,15 @@
 
   function printContinentKey(g) {
     g.log('');
+    if (!g.map.grid) {
+      g.log('Continent bonuses (own every non-space territory in it):');
+      for (const c of g.map.continents) g.log('  ' + (c.name + '              ').slice(0, 14) + ' +' + c.bonus);
+      return;
+    }
     g.log('Continent bonuses (own every non-space territory in a 3x3 block):');
     for (let rb = 2; rb >= 0; rb--) {
       for (let cb = 0; cb < 3; cb++) {
-        const c = CONTINENTS[rb * 3 + cb];
+        const c = g.map.continents[rb * 3 + cb];
         const lo = Math.min.apply(null, c.tiles), hi = Math.max.apply(null, c.tiles);
         g.log('  ' + (c.name + '              ').slice(0, 14) + ' +' + c.bonus +
           '  (rows ' + Math.floor(lo / 10) + '-' + Math.floor(hi / 10) +
@@ -465,7 +494,7 @@
   }
 
   function clickTile(g, t) {
-    if (g.over || !isValidTerritory(t)) return;
+    if (g.over || !(t >= 0 && t < g.map.size && g.map.valid[t])) return;
     const mine = g.owner[t] === 0;
     switch (g.phase) {
       case 'reinforce':
@@ -500,7 +529,7 @@
         break;
       case 'attackTo': {
         const from = g.sel;
-        if (!adjacent(from, t)) {
+        if (!adjacent(g, from, t)) {
           setStatus(g, 'You can only attack adjacent territories.');
           promptActions(g);
         } else if (g.owner[t] >= 1) {
@@ -707,7 +736,7 @@
 
   const NineGame = {
     NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
-    ALL_TILES: ALL_TILES, SPACE: SPACE,
+    ALL_TILES: ALL_TILES, SPACE: SPACE, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
     createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
     ownedContinents: ownedContinents, continentBonusFor: continentBonusFor,

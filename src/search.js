@@ -17,7 +17,6 @@
   const Bots = (typeof module !== 'undefined' && module.exports)
     ? require('./bots.js') : root.NineBots;
   const I = Bots.internals;
-  const DIRS = Game.DIRS;
 
   const SEARCH_OPTS = {
     plans: 12,        // candidate plans per turn
@@ -118,8 +117,7 @@
     // tile next to the best continent opportunity
     let bestE = -1, bestV = 0;
     for (const t of g.states[n]) {
-      for (const d of DIRS) {
-        const e = t + d;
+      for (const e of g.map.nbrs[t]) {
         if (!I.isEnemyTile(g, n, e)) continue;
         const v = I.continentValueOfTaking(g, n, e);
         if (v > bestV) { bestV = v; bestE = e; }
@@ -127,9 +125,8 @@
     }
     if (bestE >= 0) {
       let from = -1;
-      for (const d of DIRS) {
-        const t = bestE + d;
-        if (Game.isValidTerritory(t) && g.owner[t] === n && (from < 0 || g.troops[t] > g.troops[from])) from = t;
+      for (const t of g.map.nbrs[bestE]) {
+        if (g.owner[t] === n && (from < 0 || g.troops[t] > g.troops[from])) from = t;
       }
       if (from >= 0) addPlace([[from, pool]]);
     }
@@ -147,7 +144,7 @@
       if (m === n || !g.states[m].length) continue;
       let touch = false;
       for (const t of g.states[n]) {
-        for (const d of DIRS) if (Game.isValidTerritory(t + d) && g.owner[t + d] === m) touch = true;
+        for (const nb of g.map.nbrs[t]) if (g.owner[nb] === m) touch = true;
         if (touch) break;
       }
       if (touch) nbrs.push(m);
@@ -155,7 +152,7 @@
     nbrs.sort((a, b) => S[a] - S[b]);
     if (nbrs.length) policies.push({ kind: 'nation', nation: nbrs[0] });
     if (bestE >= 0) {
-      for (const c of Game.CONTINENTS) {
+      for (const c of g.map.continents) {
         if (c.tiles.indexOf(bestE) >= 0) { policies.push({ kind: 'continent', tiles: c.tiles }); break; }
       }
     }

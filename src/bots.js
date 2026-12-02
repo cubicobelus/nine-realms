@@ -11,10 +11,7 @@
 
   const Game = (typeof module !== 'undefined' && module.exports)
     ? require('./game.js') : root.NineGame;
-  const DIRS = Game.DIRS;
   const NAMES = Game.NAMES;
-  const CONTINENTS = Game.CONTINENTS;
-  const isValid = Game.isValidTerritory;
   const SPACE = Game.SPACE;
 
   // Python round(): halves go to the even neighbour.
@@ -133,9 +130,8 @@
   // tiles are skipped), `exclude` is one more tile to ignore.
   function totalEnemyTroopsAdjacent(g, t, n, exclude) {
     let total = 0;
-    for (const d of DIRS) {
-      const nb = t + d;
-      if (nb === exclude || !isValid(nb)) continue;
+    for (const nb of g.map.nbrs[t]) {
+      if (nb === exclude) continue;
       const o = g.owner[nb];
       if (o >= 0 && o !== n) total += g.troops[nb];
     }
@@ -144,9 +140,7 @@
 
   function enemyNeighbors(g, t, n) {
     const out = [];
-    for (const d of DIRS) {
-      const nb = t + d;
-      if (!isValid(nb)) continue;
+    for (const nb of g.map.nbrs[t]) {
       const o = g.owner[nb];
       if (o >= 0 && o !== n) out.push(nb);
     }
@@ -154,7 +148,7 @@
   }
 
   function wouldCompleteContinent(g, n, newT) {
-    for (const c of CONTINENTS) {
+    for (const c of g.map.continents) {
       if (c.tiles.indexOf(newT) < 0) continue;
       const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
       if (needed.length && needed.every((t) => g.owner[t] === n || t === newT)) return true;
@@ -169,7 +163,7 @@
   }
 
   function continentProgressValue(g, n, target) {
-    for (const c of CONTINENTS) {
+    for (const c of g.map.continents) {
       if (c.tiles.indexOf(target) < 0) continue;
       const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
       if (!needed.length) return 0;
@@ -187,7 +181,7 @@
   function continentValueOfTaking(g, n, target) {
     let value = 0;
     const defender = g.owner[target];
-    for (const c of CONTINENTS) {
+    for (const c of g.map.continents) {
       if (c.tiles.indexOf(target) < 0) continue;
       const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
       if (!needed.length) continue;
@@ -244,7 +238,7 @@
     gain += continentProgressValue(g, n, target);
     if (g.states[defNation].length === 1) gain += 3.0;
     let friendly = 0;
-    for (const d of DIRS) if (g.owner[target + d] === n) friendly++;
+    for (const nb of g.map.nbrs[target]) if (g.owner[nb] === n) friendly++;
     gain += 0.15 * friendly;
 
     if (ctx && ctx.table) {
@@ -308,9 +302,8 @@
       const threat = totalEnemyTroopsAdjacent(g, t, n);
       if (threat === 0) continue;
       let score = threat - g.troops[t];
-      for (const d of DIRS) {
-        const nb = t + d;
-        if (g.owner[nb] !== n && isValid(nb)) {
+      for (const nb of g.map.nbrs[t]) {
+        if (g.owner[nb] !== n) {
           if (wouldCompleteContinent(g, n, nb)) score += 4;
         }
       }
@@ -360,15 +353,15 @@
   }
 
   function isEnemyTile(g, n, t) {
-    return isValid(t) && g.owner[t] >= 0 && g.owner[t] !== n;
+    return t >= 0 && g.owner[t] >= 0 && g.owner[t] !== n;   // off-board ids are OFF or undefined
   }
 
   function attackEasy(g, n) {
     const len = g.states[n].length;
     for (let i = 0; i < len && !g.over; i++) {
       const from = g.states[n][i];
-      const dir = g.randInt(1, 4);
-      const enemy = from + (dir === 1 ? 1 : dir === 2 ? -1 : dir === 3 ? 10 : -10);
+      const sides = g.map.sides[from];           // a random side; may be open (-1)
+      const enemy = sides[g.randInt(1, sides.length) - 1];
       if (isEnemyTile(g, n, enemy)) botAttack(g, n, from, enemy);
     }
   }
@@ -382,8 +375,7 @@
       let best = null, bestP = MEDIUM_OPTS.minWin;
       for (const from of g.states[n]) {
         if (g.troops[from] <= 1) continue;
-        for (const d of DIRS) {
-          const enemy = from + d;
+        for (const enemy of g.map.nbrs[from]) {
           if (!isEnemyTile(g, n, enemy)) continue;
           const p = attackWinProbability(g.troops[from], g.troops[enemy]);
           if (p >= bestP) { bestP = p; best = [from, enemy]; }
@@ -420,8 +412,7 @@
       let best = null, bestScore = 0;
       for (const from of g.states[n]) {
         if (g.troops[from] <= 1) continue;
-        for (const d of DIRS) {
-          const enemy = from + d;
+        for (const enemy of g.map.nbrs[from]) {
           if (!isEnemyTile(g, n, enemy)) continue;
           const score = level === 'expert'
             ? scoreExpertAttack(g, n, from, enemy)
@@ -467,7 +458,7 @@
     const list = g.states[n];
     const exposure = (t) => {
       let c = 0;
-      for (const d of DIRS) if (g.owner[t + d] !== n) c++;
+      for (const nb of g.map.sides[t]) if (nb < 0 || g.owner[nb] !== n) c++;
       return c;
     };
     // Target: the tile facing enemies with the most enemy neighbours; with no
@@ -568,9 +559,8 @@
 
     const stagingValue = (t) => {
       let value = 0.0;
-      for (const d of DIRS) {
-        const nb = t + d;
-        if (!isValid(nb) || g.owner[nb] === n) continue;
+      for (const nb of g.map.nbrs[t]) {
+        if (g.owner[nb] === n) continue;
         if (g.owner[nb] < 0) continue;
         value += 3.0 / (1 + g.troops[nb]);
         value += continentProgressValue(g, n, nb);
@@ -602,7 +592,7 @@
   // ---- sweeper (bench only): a simple scripted human ----------------------
   function enemyAdj(g, n, t) {
     const out = [];
-    for (const d of DIRS) if (isEnemyTile(g, n, t + d)) out.push(t + d);
+    for (const nb of g.map.nbrs[t]) if (isEnemyTile(g, n, nb)) out.push(nb);
     return out;
   }
   function weakestOf(g, tiles) {
@@ -686,7 +676,7 @@
     let pressure = false;
     if (leader >= 0 && leader !== n && S[leader] > S[n]) {
       for (const t of g.states[n]) {
-        for (const d of DIRS) if (isValid(t + d) && g.owner[t + d] === leader) { pressure = true; break; }
+        for (const nb of g.map.nbrs[t]) if (g.owner[nb] === leader) { pressure = true; break; }
         if (pressure) break;
       }
     }
@@ -718,7 +708,7 @@
 
   function breaksContinent(g, target) {
     const defender = g.owner[target];
-    for (const c of CONTINENTS) {
+    for (const c of g.map.continents) {
       if (c.tiles.indexOf(target) < 0) continue;
       const needed = c.tiles.filter((t) => g.owner[t] !== SPACE);
       if (needed.length && needed.every((t) => g.owner[t] === defender)) return true;
@@ -778,8 +768,7 @@
       let best = null, bestScore = 0, reach = false;
       for (const from of g.states[n]) {
         if (g.troops[from] <= 1) continue;
-        for (const d of DIRS) {
-          const enemy = from + d;
+        for (const enemy of g.map.nbrs[from]) {
           if (!isEnemyTile(g, n, enemy)) continue;
           if (allow && !allow(enemy)) continue;
           const score = scoreExpertAttack(g, n, from, enemy, ctx);
@@ -893,9 +882,8 @@
 
     const stagingValue = (t) => {
       let value = 0.0;
-      for (const d of DIRS) {
-        const nb = t + d;
-        if (!isValid(nb) || g.owner[nb] === n) continue;
+      for (const nb of g.map.nbrs[t]) {
+        if (g.owner[nb] === n) continue;
         if (g.owner[nb] < 0) continue;
         value += 3.0 / (1 + g.troops[nb]);
         value += continentProgressValue(g, n, nb);
