@@ -199,7 +199,7 @@ button.val:hover { filter: none; }
 #board.wilds canvas {
   display: block;
   border: 2px solid #2b241c;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  box-shadow: 4px 4px 0 #000;
   background: #2f6e94;
 }
 .wilds-page { background: #f4efe2; }
@@ -233,3 +233,114 @@ button.val:hover { filter: none; }
   white-space: nowrap;
 }
 #hint .odds { color: #a01818; margin-top: 2px; }
+
+/* ===== Wilds page: the classic look, levelled up =====================
+   Same black outlines and flat colours, a clearer font, chunky buttons
+   with a hard shadow, one short instruction line and small cards.
+   Everything here is scoped to .wilds-page; Classic is untouched. */
+.wilds-page,
+.wilds-page button,
+.wilds-page #hint {
+  font-family: "Cascadia Mono", "Cascadia Code", Consolas, "Lucida Console", ui-monospace, monospace;
+}
+.wilds-page h1 { font-size: 26px; letter-spacing: 0.02em; }
+.wilds-page #tabs a { border-width: 2px; box-shadow: 2px 2px 0 #000; }
+.wilds-page #round {
+  top: 14px;
+  line-height: 28px;
+  padding: 0 12px;
+  border: 2px solid #000;
+  background: #fff;
+  box-shadow: 2px 2px 0 #000;
+  font-size: 16px;
+}
+.wilds-page #round:empty { display: none; }
+.wilds-page #status { top: 62px; height: 40px; }
+.wilds-page #status .instr { font-size: 21px; font-weight: bold; line-height: 32px; }
+.wilds-page #toast {
+  position: absolute;
+  left: 40px;
+  top: 100px;
+  padding: 3px 10px;
+  background: #111;
+  color: #fff;
+  font-size: 14px;
+  font-weight: bold;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.wilds-page #toast.on { opacity: 1; }
+
+.wilds-page button {
+  height: 46px;
+  padding: 0 18px;
+  border: 2px solid #000;
+  box-shadow: 3px 3px 0 #000;
+  font-size: 16px;
+  transition: transform 0.05s, box-shadow 0.05s;
+}
+.wilds-page button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
+.wilds-page button .key {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 0 5px;
+  border: 1.5px solid currentColor;
+  font-size: 11px;
+  line-height: 16px;
+  opacity: 0.55;
+  vertical-align: 2px;
+}
+.wilds-page button.num { width: 42px; padding: 0; }
+.wilds-page button.val { box-shadow: none; }
+.wilds-page #bar .row { gap: 12px; margin-bottom: 12px; }
+
+/* opponents menu */
+.wilds-page #modes { width: 440px; }
+.wilds-page #modes .title,
+.wilds-page #legend .title,
+.wilds-page #moves .title {
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #555;
+  margin-bottom: 10px;
+}
+.wilds-page #modes .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+.wilds-page button.mode { width: 100%; height: 64px; margin: 0; font-size: 20px; }
+.wilds-page button.mode.wide { height: 50px; font-size: 16px; }
+
+/* nation cards */
+.wilds-page #nations { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.wilds-page .card {
+  height: 78px;
+  padding: 8px 12px;
+  border: 2px solid #000;
+  background: #fff;
+  box-shadow: 3px 3px 0 #000;
+}
+.wilds-page .card.turn { box-shadow: 5px 5px 0 var(--c); background: #fffdf3; }
+.wilds-page .card.out { opacity: 0.35; box-shadow: none; }
+.wilds-page .card .head { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: bold; }
+.wilds-page .card .sw { width: 14px; height: 14px; border: 2px solid #000; background: var(--c); }
+.wilds-page .card .you {
+  margin-left: auto;
+  padding: 0 5px;
+  background: #000;
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.wilds-page .card .big { font-size: 28px; font-weight: bold; line-height: 34px; color: var(--c); }
+.wilds-page .card .small { font-size: 13px; color: #444; }
+
+/* continents key and move feed, side by side under the cards */
+.wilds-page #legend { top: 226px; width: 200px; }
+.wilds-page #legend .crow { font-size: 14px; line-height: 23px; font-weight: normal; }
+.wilds-page #legend .crow .sw { border-width: 2px; }
+.wilds-page #moves { left: 220px; top: 226px; width: 220px; }
+.wilds-page #moves .line { font-size: 14px; line-height: 21px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }
+
+.wilds-page #hint { border-width: 2px; box-shadow: 3px 3px 0 #000; font-size: 14px; }
+.wilds-page #hint .odds { color: #b01515; font-size: 15px; }

@@ -12,6 +12,10 @@
     ['Auto: 4 bots', 'auto', '#dfe6f0'],
   ];
 
+  // The Wilds page (body.wilds-page) gets the compact look: one short
+  // instruction line, small cards, a short move feed. Classic is unchanged.
+  const SLEEK = document.body.classList.contains('wilds-page');
+
   const $ = (id) => document.getElementById(id);
   const stage = $('stage'), statusEl = $('status'), boardEl = $('board');
   const nationsEl = $('nations'), legendEl = $('legend'), modesEl = $('modes');
@@ -145,11 +149,15 @@
   function showHint(id, ev, label) {
     lastHover.id = id; lastHover.ev = ev; lastHover.label = label;
     if (id < 0 || !ev) { hintEl.style.display = 'none'; return; }
-    const lines = [label];
-    if (g && g.owner[id] >= 0) lines[0] += ': ' + Game.NAMES[g.owner[id]] + ', ' + g.troops[id] + ' troops';
+    const lines = [SLEEK ? label.split(' in ')[0] : label];
+    if (g && g.owner[id] >= 0) {
+      lines[0] += SLEEK ? '  ' + Game.NAMES[g.owner[id]] + ' ' + g.troops[id]
+        : ': ' + Game.NAMES[g.owner[id]] + ', ' + g.troops[id] + ' troops';
+    }
     if (g && g.phase === 'attackTo' && g.sel !== null && g.owner[id] >= 1 && Game.adjacent(g, g.sel, id)) {
       const p = window.NineBots.attackWinProbability(g.troops[g.sel], g.troops[id]);
-      lines.push(Math.round(p * 100) + '% to take it (' + g.troops[g.sel] + ' vs ' + g.troops[id] + ')');
+      lines.push(SLEEK ? Math.round(p * 100) + '% to win'
+        : Math.round(p * 100) + '% to take it (' + g.troops[g.sel] + ' vs ' + g.troops[id] + ')');
     }
     hintEl.textContent = '';
     lines.forEach(function (l, i) { el('div', i ? 'odds' : '', hintEl).textContent = l; });
@@ -159,9 +167,10 @@
   }
 
   // ---- buttons ------------------------------------------------------------
-  function makeButton(label, bg, width, handler, cls) {
+  function makeButton(label, bg, width, handler, cls, key) {
     const b = el('button', cls || '');
     b.textContent = label;
+    if (SLEEK && key) el('span', 'key', b).textContent = key;
     b.style.background = bg;
     if (width) b.style.width = width + 'px';
     if (handler) b.addEventListener('click', function () { handler(); render(); });
@@ -223,7 +232,7 @@
     r2.appendChild(makeButton(p.typed ? p.typed : String(p.value), p.typed ? '#fffbe6' : '#ffffff', 96, null, 'val'));
     r2.appendChild(makeButton('All', '#e8f0e8', 62, function () { Game.pickerConfirm(g, p.max); }));
     r2.appendChild(makeButton('Confirm', '#d9e6f7', 100, function () { Game.pickerSubmit(g); }));
-    r2.appendChild(makeButton('Clear', '#eeeeee', 88, function () { Game.pickerClearTyped(g); }));
+    if (!SLEEK) r2.appendChild(makeButton('Clear', '#eeeeee', 88, function () { Game.pickerClearTyped(g); }));
     if (Game.canCancel(g)) r2.appendChild(makeButton('Cancel', '#f7d6d6', 88, function () { Game.cancel(g); }));
     rows.push(r2);
     return rows;
@@ -235,12 +244,12 @@
       if (!g.attackLocked) {
         // quick play attacks by clicking the map, so no Attack button there
         if (!g.quick) row.appendChild(makeButton('Attack (a)', '#f7d6d6', 150, function () { Game.pressAttack(g); }));
-        row.appendChild(makeButton('Fortify (f)', '#d9e6f7', 150, function () { Game.pressFortify(g); }));
+        row.appendChild(makeButton(SLEEK ? 'Fortify' : 'Fortify (f)', '#d9e6f7', SLEEK ? 0 : 150, function () { Game.pressFortify(g); }, '', 'F'));
       } else {
-        row.appendChild(makeButton('Fortify Again (f)', '#d9e6f7', 200, function () { Game.pressFortify(g); }));
+        row.appendChild(makeButton(SLEEK ? 'Move more' : 'Fortify Again (f)', '#d9e6f7', SLEEK ? 0 : 200, function () { Game.pressFortify(g); }, '', 'F'));
       }
-      row.appendChild(makeButton('End Turn (e)', '#e6e6e6', 155, function () { Game.pressEndTurn(g); }));
-      if (g.phase === 'attackTo') row.appendChild(makeButton('Deselect', '#eeeeee', 120, function () { Game.cancel(g); }));
+      row.appendChild(makeButton(SLEEK ? 'End turn' : 'End Turn (e)', '#e6e6e6', SLEEK ? 0 : 155, function () { Game.pressEndTurn(g); }, '', 'E'));
+      if (g.phase === 'attackTo') row.appendChild(makeButton('Deselect', '#eeeeee', SLEEK ? 0 : 120, function () { Game.cancel(g); }, '', 'Esc'));
     } else if (Game.canCancel(g)) {
       row.appendChild(makeButton('Cancel', '#f7d6d6', 110, function () { Game.cancel(g); }));
     }
@@ -252,7 +261,7 @@
     let rows = [];
     if (g && g.over) {
       const row = el('div', 'row');
-      row.appendChild(makeButton('New game', '#d9e6f7', 160, newGame));
+      row.appendChild(makeButton(SLEEK ? 'Play again' : 'New game', '#d9e6f7', SLEEK ? 0 : 160, newGame));
       rows = [row];
     } else if (g && g.auto) rows = autoRow();
     else if (g && g.phase === 'picker') rows = pickerRows();
@@ -277,6 +286,13 @@
     legendEl.textContent = '';
     modesEl.textContent = '';
     if (!g) {
+      if (SLEEK) {
+        el('div', 'title', modesEl).textContent = 'Opponents';
+        const grid = el('div', 'menu', modesEl);
+        for (const m of MODES.slice(0, 4)) grid.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
+        modesEl.appendChild(makeButton('Watch 4 bots', MODES[4][2], 0, function () { startGame('auto'); }, 'mode wide'));
+        return;
+      }
       const info = el('div', 'info', modesEl);
       info.textContent = 'Pick a mode to begin.';
       for (const m of MODES) {
@@ -284,7 +300,20 @@
       }
       return;
     }
-    for (let n = 0; n < 4; n++) {
+    if (SLEEK) {
+      for (let n = 0; n < 4; n++) {
+        const alive = g.states[n].length > 0;
+        const d = el('div', 'card' + (g.current === n && !g.over && alive ? ' turn' : '') + (alive ? '' : ' out'), nationsEl);
+        d.style.setProperty('--c', NATION_TEXT[n]);
+        const head = el('div', 'head', d);
+        el('span', 'sw', head);
+        el('span', 'name', head).textContent = Game.NAMES[n];
+        if (n === 0 && !g.auto) el('span', 'you', head).textContent = 'YOU';
+        if (!alive) { el('div', 'big', d).textContent = 'out'; continue; }
+        el('div', 'big', d).textContent = String(Game.totalTroops(g, n));
+        el('div', 'small', d).textContent = g.states[n].length + ' realms · +' + Game.calculateReinforcements(g, n) + '/turn';
+      }
+    } else for (let n = 0; n < 4; n++) {
       const d = el('div', 'nation', nationsEl);
       d.style.color = g.current === n && !g.over ? NATION_TEXT[n] : '#000';
       const name = Game.NAMES[n];
@@ -315,14 +344,66 @@
     return '';
   }
 
+  // The Wilds feed: a few words per move.
+  function shortText(ev) {
+    const me = Game.NAMES[ev.nation];
+    const nm = (t) => Game.tileName(g, t);
+    switch (ev.type) {
+      case 'attack': return ev.conquered ? me + ' took ' + nm(ev.to) : me + ' lost at ' + nm(ev.to);
+      case 'place': return me + ' +' + ev.amount + ' ' + nm(ev.tile);
+      case 'move': return me + ' ' + ev.amount + ' \u2192 ' + nm(ev.to);
+      case 'eliminate': return me + ' knocked out ' + Game.NAMES[ev.defender];
+    }
+    return '';
+  }
+
+  // The one instruction line on the Wilds page.
+  function instruction() {
+    if (!g) return 'Choose your opponents';
+    const nm = (t) => Game.tileName(g, t);
+    if (g.over) {
+      const w = g.result ? g.result.winner : -1;
+      if (g.auto) return Game.NAMES[w] + ' wins';
+      return w === 0 ? 'You win!' : 'Defeated';
+    }
+    if (g.auto) return Game.NAMES[g.current] + ' is playing';
+    if (g.current !== 0 || g.phase === 'bots') return 'Bots are moving';
+    switch (g.phase) {
+      case 'reinforce': return 'Place ' + g.pool + (g.pool === 1 ? ' troop' : ' troops') + '   (Shift-click: all)';
+      case 'actions': return g.attackLocked ? 'Move troops, or end your turn' : 'Pick a realm to attack from';
+      case 'attackFrom': return 'Pick a realm to attack from';
+      case 'attackTo': return 'Attack from ' + nm(g.sel);
+      case 'fortifyFrom': return 'Move troops from...';
+      case 'fortifyTo': return 'Move troops from ' + nm(g.sel) + ' to...';
+      case 'picker': return g.picker.purpose === 'conquest' ? 'How many move in?'
+        : g.picker.purpose === 'fortify' ? 'How many move?' : 'How many go here?';
+    }
+    return '';
+  }
+
+  // Wilds: a rejected click (the game's own message) shows briefly.
+  const NOTE_RE = /only has|can't|Pick an enemy|not connected|Click one of your own|Pick a different|failed|need more than/;
+  let noteTimer = null, lastNoteLine = '';
+  function showNote() {
+    if (!g || !g.statusLines.length) return;
+    const line = g.statusLines[g.statusLines.length - 1];
+    if (line === lastNoteLine || !NOTE_RE.test(line)) { lastNoteLine = line; return; }
+    lastNoteLine = line;
+    const t = $('toast');
+    t.textContent = line.replace(/\.$/, '');
+    t.classList.add('on');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () { t.classList.remove('on'); }, 2200);
+  }
+
   function renderMoves() {
     const box = $('moves');
     box.textContent = '';
-    el('div', 'title', box).textContent = 'Last moves';
-    const evs = g ? g.events.slice(-6) : [];
+    el('div', 'title', box).textContent = SLEEK ? 'Moves' : 'Last moves';
+    const evs = g ? g.events.slice(SLEEK ? -7 : -6) : [];
     for (const ev of evs) {
       const d = el('div', 'line ' + NATION_CSS[ev.nation], box);
-      d.textContent = eventText(ev);
+      d.textContent = SLEEK ? shortText(ev) : eventText(ev);
     }
   }
 
@@ -330,8 +411,13 @@
     renderMoves();
     roundEl.textContent = g && g.round > 0 ? 'Round ' + g.round : '';
     statusEl.textContent = '';
-    const lines = g ? g.statusLines : ['Pick a mode to begin.'];
-    for (const l of lines) el('div', '', statusEl).textContent = l;
+    if (SLEEK) {
+      el('div', 'instr', statusEl).textContent = instruction();
+      showNote();
+    } else {
+      const lines = g ? g.statusLines : ['Pick a mode to begin.'];
+      for (const l of lines) el('div', '', statusEl).textContent = l;
+    }
     renderTiles();
     renderPanel();
     renderBar();
