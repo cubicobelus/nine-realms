@@ -548,8 +548,9 @@
     return true;
   }
 
-  /* mods.shift: in quick play, Shift-click places all reinforcements, and
-   * asks for a number when moving in after a conquest or fortifying. */
+  /* mods.shift: in quick play, Shift-click means "all": all reinforcements
+   * on the tile, all but one troop moving in after a conquest or fortifying
+   * (a plain click asks how many). */
   function clickTile(g, t, mods) {
     if (g.over || !(t >= 0 && t < g.map.size && g.map.valid[t])) return;
     if (g.quick && quickClick(g, t, !!(mods && mods.shift))) return;
@@ -635,18 +636,18 @@
     }
   }
 
-  function playerAttack(g, from, to, choose) {
+  function playerAttack(g, from, to, allIn) {
     const res = fightBattle(g, from, to);
     if (!res.ok) { promptActions(g); return; }
     if (res.conquered) {
       const maxMove = res.attacking > 1 ? res.attacking - 1 : 1;
-      if (maxMove > 1 && (!g.quick || choose)) {
+      if (maxMove > 1 && !(g.quick && allIn)) {
         openPicker(g, {
           purpose: 'conquest', min: 1, max: maxMove, def: maxMove,
           prompt: 'How many troops move into ' + tileName(g, to) + '?',
         });
       } else {
-        finishConquest(g, maxMove);      // quick play: all but one move in
+        finishConquest(g, maxMove);      // Shift-click in quick play: all but one move in
       }
       return;
     }
@@ -665,7 +666,8 @@
    *               fortifying has started, to move troops from it)
    *   attackTo    click an enemy next to it to attack; click another of
    *               your territories to switch; mistakes keep the selection
-   *   fortifyTo   click = move all but one, Shift-click = choose a number */
+   *   fortifyTo   click = choose how many, Shift-click = move all but one
+   * After a won attack a plain click asks how many move in; Shift moves all. */
   function quickClick(g, t, shift) {
     const mine = g.owner[t] === 0;
     switch (g.phase) {
@@ -680,7 +682,7 @@
           g.attackLocked = true;
           g.sel = t;
           g.phase = 'fortifyTo';
-          setStatus(g, 'Moving from ' + tileName(g, t) + ': click a connected territory of yours (Shift: choose how many).');
+          setStatus(g, 'Moving from ' + tileName(g, t) + ': click a connected territory of yours (Shift: move all).');
         } else {
           g.sel = t;
           g.phase = 'attackTo';
@@ -705,7 +707,7 @@
         const from = g.sel;
         if (!mine || t === from || !connected(g, 0, from, t)) return false;   // normal messages
         const maxMove = g.troops[from] - 1;
-        if (maxMove > 1 && shift) return false;                              // normal picker
+        if (maxMove > 1 && !shift) return false;                             // normal picker
         finishFortify(g, from, t, maxMove);
         return true;
       }

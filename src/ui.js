@@ -372,9 +372,9 @@
       case 'reinforce': return 'Place ' + g.pool + (g.pool === 1 ? ' troop' : ' troops') + '   (Shift-click: all)';
       case 'actions': return g.attackLocked ? 'Move troops, or end your turn' : 'Pick a realm to attack from';
       case 'attackFrom': return 'Pick a realm to attack from';
-      case 'attackTo': return 'Attack from ' + nm(g.sel);
+      case 'attackTo': return 'Attack from ' + nm(g.sel) + '   (Shift-click: all move in)';
       case 'fortifyFrom': return 'Move troops from...';
-      case 'fortifyTo': return 'Move troops from ' + nm(g.sel) + ' to...';
+      case 'fortifyTo': return 'Move from ' + nm(g.sel) + ' to...   (Shift-click: all)';
       case 'picker': return g.picker.purpose === 'conquest' ? 'How many move in?'
         : g.picker.purpose === 'fortify' ? 'How many move?' : 'How many go here?';
     }

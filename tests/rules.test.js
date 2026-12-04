@@ -685,7 +685,7 @@ test('quick play: click places 1 reinforcement, Shift-click places all', () => {
   Game.clickTile(g, 13);                       // enemy: nothing placed, no crash
 });
 
-test('quick play: click your tile then an enemy attacks, moves in, and keeps going', () => {
+test('quick play: click your tile then an enemy attacks; Shift moves all in and keeps going', () => {
   const g = quickGame();
   give(g, 0, [11], 40);
   give(g, 0, [31], 2);                         // not touching any enemy
@@ -698,18 +698,18 @@ test('quick play: click your tile then an enemy attacks, moves in, and keeps goi
   Game.clickTile(g, 55);                       // not next to 11: selection kept
   assert.equal(g.phase, 'attackTo');
   assert.equal(g.sel, 11);
-  Game.clickTile(g, 12);                       // 40 vs 1 always wins
+  Game.clickTile(g, 12, { shift: true });      // 40 vs 1 always wins
   assert.equal(g.owner[12], 0);
   assert.equal(g.troops[11], 1, 'all but one moved in');
   assert.equal(g.phase, 'attackTo', 'still attacking');
   assert.equal(g.sel, 12, 'from the conquered tile');
-  Game.clickTile(g, 13);
+  Game.clickTile(g, 13, { shift: true });
   assert.equal(g.owner[13], 0);
   // nothing left next to 13: back to the menu
   assert.equal(g.phase, 'actions');
 });
 
-test('quick play: switch source, deselect, Shift keeps the move-in picker, Escape goes to the menu', () => {
+test('quick play: switch source, deselect, a plain click asks how many move in, Escape goes to the menu', () => {
   const g = quickGame();
   give(g, 0, [11, 22], 30);
   give(g, 1, [12, 21, 23], 1);
@@ -721,9 +721,10 @@ test('quick play: switch source, deselect, Shift keeps the move-in picker, Escap
   Game.clickTile(g, 22);
   assert.equal(g.phase, 'actions', 'clicking the selection again clears it');
   Game.clickTile(g, 22);
-  Game.clickTile(g, 23, { shift: true });
+  Game.clickTile(g, 23);
   assert.equal(g.phase, 'picker');
   assert.equal(g.picker.purpose, 'conquest');
+  assert.equal(g.picker.value, g.picker.max, 'Enter right away moves all but one');
   Game.pickerConfirm(g, 5);
   assert.equal(g.troops[23], 5);
   assert.equal(g.phase, 'attackTo');
@@ -731,7 +732,7 @@ test('quick play: switch source, deselect, Shift keeps the move-in picker, Escap
   assert.equal(g.phase, 'actions');
 });
 
-test('quick play: fortify moves all but one by click, Shift asks', () => {
+test('quick play: fortify asks how many by click, Shift moves all but one', () => {
   const g = quickGame();
   give(g, 0, [11, 12, 13], 6);
   give(g, 1, [14], 1);
@@ -740,13 +741,13 @@ test('quick play: fortify moves all but one by click, Shift asks', () => {
   const had = g.troops[11];                    // 6 plus this turn's reinforcements
   Game.clickTile(g, 11);
   assert.equal(g.phase, 'fortifyTo');
-  Game.clickTile(g, 13);
+  Game.clickTile(g, 13, { shift: true });
   assert.equal(g.troops[11], 1);
   assert.equal(g.troops[13], 6 + had - 1);
   assert.equal(g.phase, 'actions');
   Game.clickTile(g, 13);                       // after fortifying, a click picks a source to move from
   assert.equal(g.phase, 'fortifyTo');
-  Game.clickTile(g, 12, { shift: true });
+  Game.clickTile(g, 12);
   assert.equal(g.phase, 'picker');
   assert.equal(g.picker.purpose, 'fortify');
 });
