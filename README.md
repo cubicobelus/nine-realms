@@ -1,6 +1,6 @@
 # Nine Realms
 
-A four-nation conquest game on a 9x9 board. You lead red against three bots (blue, orange, green). Some tiles are neutral space and never change hands. Own every non-space tile of a 3x3 continent to earn its bonus troops each turn. Conquer the whole map to win.
+A four-nation conquest game. You lead red against three bots (blue, orange, green) on a generated island (**Wilds**) or the classic 9x9 board. Hold a whole continent to earn its bonus troops each turn. Conquer the whole map to win.
 
 ## Play
 
