@@ -60,7 +60,9 @@ if (ji >= 0) { jobs = Math.max(1, Number(args[ji + 1]) || 1); args.splice(ji, 2)
 let mapKind = null;
 const mi = args.indexOf('--map');
 if (mi >= 0) { mapKind = args[mi + 1]; args.splice(mi, 2); }
-if (mapKind && mapKind !== 'wilds') { console.error('--map: only "wilds"'); process.exit(1); }
+// --map wilds or wilds:<realms> (e.g. wilds:30 small, wilds:62 large)
+const mapRealms = mapKind && mapKind.indexOf(':') > 0 ? Number(mapKind.split(':')[1]) : undefined;
+if (mapKind && mapKind.split(':')[0] !== 'wilds') { console.error('--map: only "wilds" or "wilds:<realms>"'); process.exit(1); }
 const MapGen = mapKind ? require('../src/mapgen.js') : null;
 const solo = args[0] === '--solo';
 if (solo) args = args.slice(1);
@@ -89,7 +91,7 @@ function run(lo, hi) {
     }
     aSeats = seats;
     const g = Game.createGame({ seed: seed + i, auto: true, levels: levels,
-      map: MapGen ? MapGen.generate(seed + i) : undefined });
+      map: MapGen ? MapGen.generate(seed + i, { realms: mapRealms }) : undefined });
     const winner = Game.playToEnd(g, MAX_TURNS);
     r.turns += g.turnCount;
     if (winner < 0) {

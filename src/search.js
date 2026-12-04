@@ -34,6 +34,8 @@
     incomeK: 3,       // strength = troops + incomeK x income per turn
     wDanger: 0,       // minus: share of own troops on tiles an enemy next door would likely take
     wProg: 0,         // plus: progress toward continents not yet held, weighted by bonus
+    rollOthers: 'rollout',  // bot the look-ahead plays the OTHER nations with
+                            // ('rollout' cheap, or 'hard' / 'expert2'; never 'expert')
   };
 
   const now = (typeof performance !== 'undefined' && performance.now)
@@ -221,7 +223,11 @@
 
   function rollout(g, n, plan, seed, deadBefore, depth, wLeader) {
     const c = Game.cloneGame(g, seed);
-    c.levels = ROLL_LEVELS;
+    if (SEARCH_OPTS.rollOthers === 'rollout') c.levels = ROLL_LEVELS;
+    else {
+      const other = SEARCH_OPTS.rollOthers === 'expert' ? 'expert2' : SEARCH_OPTS.rollOthers;
+      c.levels = [0, 1, 2, 3].map((m) => (m === n ? 'rollout' : other));
+    }
     applyPlan(c, n, plan);
     for (let i = 0; i < depth && !c.over; i++) {
       do { c.current = (c.current + 1) % 4; } while (c.states[c.current].length === 0);

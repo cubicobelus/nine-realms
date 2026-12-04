@@ -37,11 +37,35 @@
   let timer = null;
 
   // ---- fit the stage into the window -------------------------------------
+  // Landscape: the 1120 x 840 stage scaled to fit. Portrait (phones): a
+  // 620 px wide stage, board on top and the panel underneath, scaled to the
+  // screen width; the page scrolls if it is taller than the screen.
+  // The real screen size: on phones the page can report the wide stage's
+  // width instead, so take the smallest of what the browser says.
+  function screenSize() {
+    const vv = window.visualViewport;
+    const w = Math.min(window.innerWidth, document.documentElement.clientWidth || 1e9,
+      (window.screen && screen.width) || 1e9, vv ? vv.width * vv.scale : 1e9);
+    const h = Math.min(window.innerHeight, (window.screen && screen.height) || 1e9, vv ? vv.height * vv.scale : 1e9);
+    return { w: w, h: h };
+  }
   function fit() {
-    const s = Math.min(window.innerWidth / 1120, window.innerHeight / 840, 1);
+    const scr = screenSize();
+    const portrait = scr.w < 820 && scr.h > scr.w;
+    document.body.classList.toggle('portrait', portrait);
+    if (portrait) {
+      const s = Math.min(scr.w / 620, 1);
+      stage.style.transform = 'scale(' + s + ')';
+      stage.style.left = Math.max(0, (scr.w - 620 * s) / 2) + 'px';
+      stage.style.top = '0px';
+      document.body.style.height = Math.ceil(stage.offsetHeight * s) + 'px';
+      return;
+    }
+    document.body.style.height = '';
+    const s = Math.min(scr.w / 1120, scr.h / 840, 1);
     stage.style.transform = 'scale(' + s + ')';
-    stage.style.left = Math.max(0, (window.innerWidth - 1120 * s) / 2) + 'px';
-    stage.style.top = Math.max(0, (window.innerHeight - 840 * s) / 2) + 'px';
+    stage.style.left = Math.max(0, (scr.w - 1120 * s) / 2) + 'px';
+    stage.style.top = Math.max(0, (scr.h - 840 * s) / 2) + 'px';
   }
   window.addEventListener('resize', fit);
   fit();
@@ -114,6 +138,10 @@
         for (const id of hl.targets) {
           const h = el('div', 'hl', hlLayer);
           place(h, (id % 10) * T, (10 - Math.floor(id / 10)) * T);
+          if (g && g.phase === 'attackTo' && hl.src !== null && window.NineBots) {
+            el('span', 'odds', h).textContent =
+              Math.round(window.NineBots.attackWinProbability(g.troops[hl.src], g.troops[id]) * 100) + '%';
+          }
         }
       },
       legend: function (root, g, map, ownerOf) {
@@ -137,7 +165,7 @@
   const map = board.makeMap(seed);
   board.init(boardEl, function (id, ev) {
     if (!g || g.auto || play) return;
-    Game.clickTile(g, id, { shift: !!(ev && ev.shiftKey) });
+    Game.clickTile(g, id, { shift: !!(ev && ev.shiftKey) || allMode });
     render();
     showHint(lastHover.id, lastHover.ev, lastHover.label);
   }, showHint);
@@ -177,7 +205,44 @@
     return b;
   }
 
-  function newGame() { location.href = location.href.split('#')[0].split('?')[0]; }
+  // A new game (and, on Wilds, a new island) keeps the chosen island size.
+  function newGame(size) {
+    const s = size || board.size;
+    location.href = location.href.split('#')[0].split('?')[0] + (s && s !== 'm' ? '?size=' + s : '');
+  }
+
+  // ---- save and resume --------------------------------------------------------
+  // One saved game per page, kept in this browser, written on the human's turn.
+  const SAVE_KEY = 'nineRealms.save.' + (SLEEK ? 'wilds' : 'classic');
+  function readSave() {
+    try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && s.v === 1 ? s : null; } catch (e) { return null; }
+  }
+  function writeSave() {
+    if (!g || g.auto || play) return;
+    try {
+      if (g.over) { localStorage.removeItem(SAVE_KEY); return; }
+      const s = Game.saveState(g);
+      if (s) { s.size = board.size || ''; localStorage.setItem(SAVE_KEY, JSON.stringify(s)); }
+    } catch (e) { /* storage full or blocked: play on without saving */ }
+  }
+  function resumeGame() {
+    const s = readSave();
+    if (!s) return;
+    if (s.seed !== seed || (s.size || '') !== (board.size || '')) {
+      // the saved game is on another map: reload the page on that map
+      location.href = location.href.split('#')[0].split('?')[0] + '?seed=' + s.seed +
+        (s.size && s.size !== 'm' ? '&size=' + s.size : '') + '&resume=1';
+      return;
+    }
+    g = Game.loadState(s, { map: map || undefined, log: function (m) { console.log(m); } });
+    render();
+  }
+  const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
+  function continueButton(cls) {
+    const s = readSave();
+    if (!s) return null;
+    return makeButton('Continue: round ' + s.round + ' vs ' + (LEVEL_NAME[s.level] || s.level), '#d9f0ff', 0, resumeGame, cls);
+  }
 
   function startGame(mode) {
     g = Game.createGame({
@@ -256,6 +321,15 @@
     return row.children.length ? [row] : [];
   }
 
+  // "All" works like holding Shift (place all, move all in, move all), for
+  // touch screens where there is no Shift key. Shown on touch devices.
+  let allMode = false;
+  const TOUCH = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  function allButton() {
+    return makeButton('All: ' + (allMode ? 'on' : 'off'), allMode ? '#ffe28a' : '#ffffff', 0,
+      function () { allMode = !allMode; }, 'allbtn' + (allMode ? ' on' : ''));
+  }
+
   function renderBar() {
     barEl.textContent = '';
     let rows = [];
@@ -270,6 +344,12 @@
     } else if (g && g.auto) rows = autoRow();
     else if (g && g.phase === 'picker') rows = pickerRows();
     else if (g) rows = actionRows();
+    // touch: the All toggle while it is your turn to click the map
+    if (TOUCH && g && !g.auto && !g.over && !play && g.current === 0 &&
+        ['reinforce', 'actions', 'attackTo', 'fortifyFrom', 'fortifyTo'].indexOf(g.phase) >= 0) {
+      if (!rows.length) rows = [el('div', 'row')];
+      rows[0].appendChild(allButton());
+    }
     for (const r of rows) barEl.appendChild(r);
   }
 
@@ -292,14 +372,27 @@
     modesEl.textContent = '';
     if (!g) {
       if (SLEEK) {
+        const cont = continueButton('mode wide resume');
+        if (cont) modesEl.appendChild(cont);
         el('div', 'title', modesEl).textContent = 'Opponents';
         const grid = el('div', 'menu', modesEl);
         for (const m of MODES.slice(0, 4)) grid.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
         modesEl.appendChild(makeButton('Watch 4 bots', MODES[4][2], 0, function () { startGame('auto'); }, 'mode wide'));
+        if (board.sizes) {
+          el('div', 'title island', modesEl).textContent = 'Island';
+          const row = el('div', 'sizes', modesEl);
+          for (const k of Object.keys(board.sizes)) {
+            const b = makeButton(board.sizes[k].label, k === board.size ? '#111' : '#fff', 0, function () { newGame(k); }, 'size' + (k === board.size ? ' on' : ''));
+            row.appendChild(b);
+          }
+          row.appendChild(makeButton('New map', '#fdf0cd', 0, function () { newGame(); }, 'size newmap'));
+        }
         return;
       }
       const info = el('div', 'info', modesEl);
       info.textContent = 'Pick a mode to begin.';
+      const cont = continueButton('mode');
+      if (cont) modesEl.appendChild(cont);
       for (const m of MODES) {
         modesEl.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
       }
@@ -362,8 +455,12 @@
     return '';
   }
 
-  // The one instruction line on the Wilds page.
+  // The one instruction line on the Wilds page (touch screens: "All" stands in for Shift).
   function instruction() {
+    const t = instructionText();
+    return TOUCH ? t.replace('Shift-click', 'All button') : t;
+  }
+  function instructionText() {
     if (!g) return 'Choose your opponents';
     const nm = (t) => Game.tileName(g, t);
     if (g.over) {
@@ -434,6 +531,7 @@
     renderTiles();
     renderPanel();
     renderBar();
+    if (!inFrame) writeSave();
   }
 
   // ---- bot turn playback ----------------------------------------------------
@@ -551,6 +649,11 @@
 
   // Test hook: lets automated checks read the live game.
   window.nineRealmsDebug = function () { return g; };
+
+  if (new URLSearchParams(location.search).get('resume') === '1') {
+    const s0 = readSave();
+    if (s0 && s0.seed === seed) resumeGame();
+  }
 
   render();
 })();

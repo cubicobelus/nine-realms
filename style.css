@@ -360,3 +360,50 @@ button.val:hover { filter: none; }
 }
 #botview:hover { background: #eee; }
 .wilds-page #botview { top: 14px; right: 168px; line-height: 20px; border-width: 2px; box-shadow: 2px 2px 0 #000; }
+
+/* Wilds opponents menu: island size and New map */
+.wilds-page #modes .title.island { margin-top: 26px; }
+.wilds-page #modes .sizes { display: flex; gap: 10px; }
+.wilds-page button.size { height: 40px; padding: 0 14px; font-size: 15px; }
+.wilds-page button.size.on { color: #fff; }
+.wilds-page button.size.newmap { margin-left: auto; }
+
+/* odds in the corner of a classic attack target */
+.hl .odds {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  padding: 0 3px;
+  background: #111;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  line-height: 14px;
+}
+button.allbtn.on { box-shadow: inset 0 0 0 2px #000; }
+html, body { touch-action: manipulation; }
+
+/* ===== portrait phones: board on top, panel below ====================== */
+body.portrait { overflow-x: hidden; overflow-y: auto; }
+.portrait #stage { width: 620px; height: 1480px; }
+.portrait h1 { left: 20px; }
+.portrait #tabs { left: auto; right: 20px; top: 12px; }
+.portrait #round { right: auto; left: 20px; top: 52px; }
+.portrait #botview { right: 20px; top: 60px; }
+.portrait #status { left: 20px; top: 96px; width: 580px; }
+.portrait #toast { left: 20px; top: 136px; }
+.portrait #board { left: 20px; top: 170px; }
+.portrait #bar { left: 20px; top: 752px; width: 580px; }
+.portrait #panel { left: 20px; top: 880px; width: 580px; height: 600px; }
+.portrait.wilds-page #modes { width: 580px; }
+.portrait.wilds-page #legend { width: 270px; }
+.portrait.wilds-page #moves { left: 300px; width: 280px; }
+.portrait #seed { right: 20px; bottom: 8px; }
+.portrait #bar .row { flex-wrap: wrap; }
+
+.wilds-page button.mode.resume { margin-bottom: 22px; }
+html:has(body.portrait) { overflow-y: auto; height: auto; }
+
+/* the unscaled stage must not widen the page on phones */
+#stage { max-width: none; }
+body { width: 100%; overflow-x: hidden; }

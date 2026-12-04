@@ -18,6 +18,18 @@
   let last = { g: null, hl: { src: null, targets: [], pendingTo: null } };
   let hoverCont = -1;
 
+  // Island sizes: ?size=s|m|l in the address (default m).
+  const SIZES = {
+    s: { label: 'Small', realms: 30, badge: 14, font: 14 },
+    m: { label: 'Medium', realms: 46, badge: 12, font: 13 },
+    l: { label: 'Large', realms: 62, badge: 10, font: 11 },
+  };
+  const sizeKey = (function () {
+    const v = new URLSearchParams(location.search).get('size');
+    return SIZES[v] ? v : 'm';
+  })();
+  const SZ = SIZES[sizeKey];
+
   function lerp(a, b, t) { return a + (b - a) * t; }
   function mix(c1, c2, t) { return [lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t), lerp(c1[2], c2[2], t)]; }
 
@@ -267,12 +279,12 @@
 
     // troop badges
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = 'bold 13px "Courier New", Courier, monospace';
+    ctx.font = 'bold ' + SZ.font + 'px "Courier New", Courier, monospace';
     for (const t of map.tiles) {
       const [x, y] = w.centroid[t];
       let own = g ? g.owner[t] : -1;
       if (hl.pendingTo === t) own = g.pendingConquest.attacker;
-      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(x, y, SZ.badge, 0, Math.PI * 2);
       ctx.fillStyle = own >= 0 ? NATION_HEX[own] : 'rgba(255, 252, 240, 0.85)';
       ctx.fill();
       ctx.lineWidth = t === hl.src ? 4 : targets.has(t) ? 3 : 1.5;
@@ -281,6 +293,21 @@
       if (g && own >= 0) {
         ctx.fillStyle = '#fff';
         ctx.fillText(String(g.troops[t]), x, y + 1);
+      }
+    }
+
+    // while attacking: the odds of taking each target, under its badge
+    if (g && g.phase === 'attackTo' && hl.src !== null && window.NineBots) {
+      ctx.font = 'bold 11px "Courier New", Courier, monospace';
+      for (const t of hl.targets) {
+        const p = window.NineBots.attackWinProbability(g.troops[hl.src], g.troops[t]);
+        const label = Math.round(p * 100) + '%';
+        const [x, y] = w.centroid[t];
+        const bw = ctx.measureText(label).width + 8, by = y + SZ.badge + 3;
+        ctx.fillStyle = p >= 0.6 ? '#145c22' : p >= 0.4 ? '#7a5a00' : '#8c1414';
+        ctx.fillRect(x - bw / 2, by, bw, 14);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(label, x, by + 7.5);
       }
     }
   }
@@ -297,7 +324,7 @@
 
   window.NineBoard = {
     makeMap: function (seed) {
-      map = MG.generate(seed);
+      map = MG.generate(seed, { realms: SZ.realms });
       const w = map.wilds;
       W = w.W; H = w.H; GW = w.GW; GH = w.GH; CELL = w.CELL;
       return map;
@@ -331,6 +358,8 @@
       draw(null, map, last.hl);
     },
     draw: draw,
+    sizes: SIZES,
+    size: sizeKey,
     legend: function (root, g, _map, ownerOf) {
       const title = document.createElement('div');
       title.className = 'title';

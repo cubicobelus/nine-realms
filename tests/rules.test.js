@@ -787,3 +787,25 @@ test('starts are capped: realm and troop gaps stay within the map caps', () => {
   const free = Game.createGame({ seed: 54, map: FREE_GRID });
   assert.deepEqual([0, 1, 2, 3].map((n) => Game.totalTroops(free, n)), [51, 19, 44, 81]);
 });
+
+test('save and resume: the board, the turn and the phase come back on the same map', () => {
+  const g = Game.createGame({ seed: 77, level: 'hard', quick: true });
+  Game.beginGame(g);
+  Game.clickTile(g, g.states[0][0], { shift: true });
+  assert.equal(g.phase, 'actions');
+  const s = JSON.parse(JSON.stringify(Game.saveState(g)));
+  const h = Game.loadState(s, { diceSeed: 5 });
+  assert.deepEqual(Array.from(h.owner), Array.from(g.owner));
+  assert.deepEqual(h.troops, g.troops);
+  assert.deepEqual(h.states, g.states);
+  assert.deepEqual([h.phase, h.round, h.current, h.quick], ['actions', g.round, 0, true]);
+  assert.ok(Game.pressEndTurn(h), 'the resumed game plays on');
+  const m = MapGen.generate(9);
+  const w = Game.createGame({ seed: 9, map: m, level: 'easy', quick: true });
+  Game.beginGame(w);
+  const ws = Game.saveState(w);
+  assert.equal(Game.loadState(ws, { map: m }).states[0].length, w.states[0].length);
+  assert.throws(() => Game.loadState(ws, {}), /another map/);
+  const a = Game.createGame({ seed: 3, auto: true });
+  assert.equal(Game.saveState(a), null, 'auto games are not saved');
+});

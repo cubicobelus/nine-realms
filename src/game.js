@@ -201,6 +201,37 @@
   /* Fast copy for look-ahead search: only what the rules need, its own RNG
    * stream (seeded by `seed`), no events, no log, no status text. The copy is
    * an all-bot game (auto) so a human seat plays out like any other. */
+  /* Save and resume a human game. saveState works on the human's turn
+   * (reinforce or actions phase) and returns a plain object; loadState
+   * rebuilds the game on the same map. The dice get a fresh random stream. */
+  function saveState(g) {
+    if (g.auto || g.over || g.current !== 0 || (g.phase !== 'reinforce' && g.phase !== 'actions')) return null;
+    return {
+      v: 1, seed: g.seed, level: g.level, levels: g.levels.slice(), quick: !!g.quick,
+      owner: Array.from(g.owner), troops: g.troops.slice(), states: g.states.map((s) => s.slice()),
+      turnCount: g.turnCount, round: g.round, pool: g.pool, attackLocked: g.attackLocked,
+      phase: g.phase, events: g.events.slice(-30), statusLines: g.statusLines.slice(),
+    };
+  }
+
+  function loadState(s, opts) {
+    opts = opts || {};
+    const g = createGame({ seed: s.seed, level: s.level, levels: s.levels, map: opts.map,
+      quick: s.quick, log: opts.log });
+    if (g.owner.length !== s.owner.length) throw new Error('saved game is for another map');
+    for (let t = 0; t < s.owner.length; t++) { g.owner[t] = s.owner[t]; g.troops[t] = s.troops[t]; }
+    g.states = s.states.map((x) => x.slice());
+    Object.assign(g, { current: 0, turnCount: s.turnCount, round: s.round, pool: s.pool,
+      attackLocked: s.attackLocked, phase: s.phase, events: s.events.slice(),
+      statusLines: s.statusLines.slice(), sel: null, picker: null, pendingConquest: null, over: false });
+    const rng = mulberry32((opts.diceSeed === undefined ? Math.floor(Math.random() * 4294967296) : opts.diceSeed) >>> 0);
+    g.rng = rng;
+    g.rand = function () { return rng(); };
+    g.randInt = function (a, b) { return a + Math.floor(rng() * (b - a + 1)); };
+    g.choice = function (arr) { return arr[Math.floor(rng() * arr.length)]; };
+    return g;
+  }
+
   function cloneGame(g, seed) {
     seed = seed >>> 0;
     const rng = mulberry32(seed);
@@ -862,6 +893,7 @@
     ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
     createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
+    saveState: saveState, loadState: loadState,
     ownedContinents: ownedContinents, continentBonusFor: continentBonusFor,
     continentBonusMessage: continentBonusMessage,
     calculateReinforcements: calculateReinforcements, totalTroops: totalTroops,

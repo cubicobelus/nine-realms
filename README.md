@@ -4,13 +4,15 @@ A four-nation conquest game on a 9x9 board. You lead red against three bots (blu
 
 ## Play
 
-Double-click `index.html` (Chrome or Edge, no server, no build). Add `?seed=N` to the address to replay a particular map, for example `index.html?seed=42`. The seed is shown small in the corner.
+Double-click `index.html` (Chrome or Edge, no server, no build). It opens **Wilds**; the **Classic** 9x9 board is the second tab (`classic.html`). Add `?seed=N` to the address to replay a particular map, for example `index.html?seed=42`. The seed is shown small in the corner.
+
+Your game is saved in this browser on every one of your turns; open the page again and press **Continue**. It works on phones too: the board goes on top in portrait, and an **All** button stands in for Shift.
 
 Pick a mode: Easy, Medium, Hard, Expert, or Auto (four expert bots play each other; Pause, Faster and Slower control it). A round counter sits in the top right.
 
 ## Wilds
 
-The **Wilds** tab (`wilds.html`) plays the same rules on a generated island instead of the grid: about 45 realms with irregular borders, coastlines and lakes, mountains nobody can cross, and dashed sea lanes that join outlying islands. Continents come in different sizes; a continent's bonus grows with its size and its borders. Every realm starts with one of the four nations (no neutral space). `?seed=N` replays a map here too. Hover a realm for its name, continent and troops; hover a continent in the key to light it up on the map.
+The **Wilds** tab (`index.html`) plays the same rules on a generated island instead of the grid: about 45 realms with irregular borders, coastlines and lakes, mountains nobody can cross, and dashed sea lanes that join outlying islands. Continents come in different sizes; a continent's bonus grows with its size and its borders. Every realm starts with one of the four nations (no neutral space). `?seed=N` replays a map here too. Pick the island size (Small about 30 realms, Medium 45, Large 60, or `?size=s|m|l`) and press **New map** for a fresh island. Hover a realm for its name, continent and troops; hover a continent in the key to light it up on the map. While you attack, the odds of taking each target show under it.
 
 ## Turn
 
@@ -44,7 +46,7 @@ Needs Node 20+; there are no dependencies.
     node tools/bench.js --solo expert expert2 1000 1 --jobs 8
     node tools/bench.js hard medium 400 1 --map wilds
 
-`bench.js <levelA> <levelB> <games> [seed]` plays headless bot games. Seats rotate: on even games A holds red and orange and B holds blue and green, on odd games they swap. It prints wins per level. `--map wilds` plays on Wilds maps.
+`bench.js <levelA> <levelB> <games> [seed]` plays headless bot games. Seats rotate: on even games A holds red and orange and B holds blue and green, on odd games they swap. It prints wins per level. `--map wilds` plays on Wilds maps (`--map wilds:30` small, `wilds:62` large).
 
 Other tools: `tools/duel.js` (is a new bot better? one against three, with a verdict), `tools/sweep.js` (try every combination of bot settings), `tools/diag.js` (how fast games are decided and whether bots gang up on the leader), `tools/startodds.js` (how much a good start is worth, per map or across many), `tools/posfit.js` (a formula for who is winning). Each file's first lines say how to run it.
 
@@ -54,5 +56,5 @@ Other tools: `tools/duel.js` (is a new bot better? one against three, with a ver
 - `src/bots.js` odds solver and the four bot levels (no DOM)
 - `src/search.js` the Expert's look-ahead planning
 - `src/mapgen.js` Wilds map generator (no DOM)
-- `src/ui.js`, `index.html`, `style.css` drawing and input; `src/wilds-board.js` and `wilds.html` the Wilds board
+- `src/ui.js`, `classic.html`, `style.css` drawing and input; `src/wilds-board.js` and `index.html` the Wilds board
 - `tests/rules.test.js`, `tools/`
