@@ -399,6 +399,7 @@
   function renderMoves() {
     const box = $('moves');
     box.textContent = '';
+    if (SLEEK && !g) return;                     // nothing to show on the opponents menu
     el('div', 'title', box).textContent = SLEEK ? 'Moves' : 'Last moves';
     const evs = g ? g.events.slice(SLEEK ? -7 : -6) : [];
     for (const ev of evs) {
