@@ -30,6 +30,10 @@
     wCont: 0.01,      // per continent bonus point held
     winValue: 2.0, deadValue: -1.0,
     wLeader: 1.0,     // bench level 'leader' only: minus this x the strongest rival's share
+    // position scoring switches (all off = the scoring the Expert shipped with)
+    incomeK: 3,       // strength = troops + incomeK x income per turn
+    wDanger: 0,       // minus: share of own troops on tiles an enemy next door would likely take
+    wProg: 0,         // plus: progress toward continents not yet held, weighted by bonus
   };
 
   const now = (typeof performance !== 'undefined' && performance.now)
@@ -41,10 +45,42 @@
     let total = 0;
     for (let m = 0; m < 4; m++) {
       if (!g.states[m].length) continue;
-      S[m] = Game.totalTroops(g, m) + 3 * Game.calculateReinforcements(g, m);
+      S[m] = Game.totalTroops(g, m) + SEARCH_OPTS.incomeK * Game.calculateReinforcements(g, m);
       total += S[m];
     }
     return { S: S, total: total };
+  }
+
+  // Troops at risk: for each own tile, the best odds an enemy neighbour has
+  // of taking it, times the troops on it; as a share of all own troops.
+  function danger(g, n) {
+    let risk = 0, total = 0;
+    for (const t of g.states[n]) {
+      total += g.troops[t];
+      let p = 0;
+      for (const nb of g.map.nbrs[t]) {
+        const o = g.owner[nb];
+        if (o >= 0 && o !== n && g.troops[nb] > 1) p = Math.max(p, Bots.attackWinProbability(g.troops[nb], g.troops[t]));
+      }
+      risk += p * g.troops[t];
+    }
+    return total ? risk / total : 0;
+  }
+
+  // Continents not yet held: (share held)^2 x bonus, over all bonuses.
+  function progress(g, n) {
+    let sum = 0, all = 0;
+    for (const c of g.map.continents) {
+      all += c.bonus;
+      let need = 0, have = 0;
+      for (const t of c.tiles) {
+        if (g.owner[t] === Game.SPACE) continue;
+        need++;
+        if (g.owner[t] === n) have++;
+      }
+      if (need && have < need) sum += (have / need) * (have / need) * c.bonus;
+    }
+    return all ? sum / all : 0;
   }
 
   function evaluate(g, n, deadBefore, wLeader) {
@@ -56,6 +92,8 @@
     let v = st.S[n] / st.total;
     v += SEARCH_OPTS.wElim * ((4 - alive) - deadBefore);
     v += SEARCH_OPTS.wCont * Game.continentBonusFor(g, n);
+    if (SEARCH_OPTS.wDanger) v -= SEARCH_OPTS.wDanger * danger(g, n);
+    if (SEARCH_OPTS.wProg) v += SEARCH_OPTS.wProg * progress(g, n);
     if (wLeader) {
       let top = 0;
       for (let m = 0; m < 4; m++) if (m !== n) top = Math.max(top, st.S[m] / st.total);
