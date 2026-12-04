@@ -148,7 +148,7 @@
   const lastHover = { id: -1, ev: null, label: '' };
   function showHint(id, ev, label) {
     lastHover.id = id; lastHover.ev = ev; lastHover.label = label;
-    if (id < 0 || !ev) { hintEl.style.display = 'none'; return; }
+    if (id < 0 || !ev || play) { hintEl.style.display = 'none'; return; }
     const lines = [SLEEK ? label.split(' in ')[0] : label];
     if (g && g.owner[id] >= 0) {
       lines[0] += SLEEK ? '  ' + Game.NAMES[g.owner[id]] + ' ' + g.troops[id]
@@ -414,6 +414,9 @@
   }
 
   function render() {
+    // While a playback runs, any redraw (a button, a key) shows the current
+    // frame, never the real board ahead of time.
+    if (play && !inFrame) { drawFrame(play.frames[Math.max(0, play.i - 1)]); return; }
     renderMoves();
     roundEl.textContent = g && g.round > 0 ? 'Round ' + g.round : '';
     statusEl.textContent = '';
@@ -444,6 +447,7 @@
   try { watchBots = localStorage.getItem(VIEW_KEY) !== 'instant'; } catch (e) { /* no storage */ }
   let play = null;          // { frames, i, timer } while a playback runs
   let frameHl = null;       // highlight for the frame being drawn
+  let inFrame = false;      // true while drawFrame is rendering
   const FRAME_MS = { place: 260, attack: 420, move: 320, eliminate: 900 };
 
   function endTurn() {
@@ -490,7 +494,8 @@
     Object.assign(g, { owner: f.owner, troops: f.troops, states: f.states, current: f.nation,
       events: f.events, round: f.round, phase: 'bots', sel: null, pendingConquest: null,
       picker: null, over: false });
-    try { render(); } finally { Object.assign(g, real); frameHl = null; }
+    inFrame = true;
+    try { render(); } finally { Object.assign(g, real); frameHl = null; inFrame = false; }
   }
 
   function endPlayback() {
