@@ -136,7 +136,7 @@
   const board = window.NineBoard || classicBoard();
   const map = board.makeMap(seed);
   board.init(boardEl, function (id, ev) {
-    if (!g || g.auto) return;
+    if (!g || g.auto || play) return;
     Game.clickTile(g, id, { shift: !!(ev && ev.shiftKey) });
     render();
     showHint(lastHover.id, lastHover.ev, lastHover.label);
@@ -248,7 +248,7 @@
       } else {
         row.appendChild(makeButton(SLEEK ? 'Move more' : 'Fortify Again (f)', '#d9e6f7', SLEEK ? 0 : 200, function () { Game.pressFortify(g); }, '', 'F'));
       }
-      row.appendChild(makeButton(SLEEK ? 'End turn' : 'End Turn (e)', '#e6e6e6', SLEEK ? 0 : 155, function () { Game.pressEndTurn(g); }, '', 'E'));
+      row.appendChild(makeButton(SLEEK ? 'End turn' : 'End Turn (e)', '#e6e6e6', SLEEK ? 0 : 155, function () { endTurn(); }, '', 'E'));
       if (g.phase === 'attackTo') row.appendChild(makeButton('Deselect', '#eeeeee', SLEEK ? 0 : 120, function () { Game.cancel(g); }, '', 'Esc'));
     } else if (Game.canCancel(g)) {
       row.appendChild(makeButton('Cancel', '#f7d6d6', 110, function () { Game.cancel(g); }));
@@ -259,7 +259,11 @@
   function renderBar() {
     barEl.textContent = '';
     let rows = [];
-    if (g && g.over) {
+    if (play) {
+      const row = el('div', 'row');
+      row.appendChild(makeButton(SLEEK ? 'Skip to my turn' : 'Skip to my turn (space)', '#d9e6f7', 0, skipPlayback, '', 'Space'));
+      rows = [row];
+    } else if (g && g.over) {
       const row = el('div', 'row');
       row.appendChild(makeButton(SLEEK ? 'Play again' : 'New game', '#d9e6f7', SLEEK ? 0 : 160, newGame));
       rows = [row];
@@ -271,6 +275,7 @@
 
   // ---- drawing ------------------------------------------------------------
   function renderTiles() {
+    if (frameHl) { board.draw(g, map, frameHl); return; }
     const hl = { src: null, targets: [], pendingTo: null };
     if (g) {
       if (g.phase === 'attackTo') hl.targets = Game.attackTargets(g);
@@ -401,7 +406,7 @@
     box.textContent = '';
     if (SLEEK && !g) return;                     // nothing to show on the opponents menu
     el('div', 'title', box).textContent = SLEEK ? 'Moves' : 'Last moves';
-    const evs = g ? g.events.slice(SLEEK ? -7 : -6) : [];
+    const evs = g ? g.events.filter((e) => e.type !== 'movein').slice(SLEEK ? -7 : -6) : [];
     for (const ev of evs) {
       const d = el('div', 'line ' + NATION_CSS[ev.nation], box);
       d.textContent = SLEEK ? shortText(ev) : eventText(ev);
@@ -412,7 +417,11 @@
     renderMoves();
     roundEl.textContent = g && g.round > 0 ? 'Round ' + g.round : '';
     statusEl.textContent = '';
-    if (SLEEK) {
+    renderBotView();
+    if (play) {
+      el('div', SLEEK ? 'instr' : '', statusEl).textContent =
+        Game.NAMES[g.current] + ' is moving...' + (SLEEK ? '' : '  (Space: skip to your turn)');
+    } else if (SLEEK) {
       el('div', 'instr', statusEl).textContent = instruction();
       showNote();
     } else {
@@ -424,8 +433,98 @@
     renderBar();
   }
 
+  // ---- bot turn playback ----------------------------------------------------
+  /* End Turn runs the bots at once (the rules are synchronous) while a
+   * recorder keeps a snapshot of the board after every bot move. In Watch
+   * mode those frames are then shown one by one with the moved-on realm
+   * highlighted; Skip (or Space) jumps to the real board. Instant shows the
+   * result straight away. The choice is kept in this browser. */
+  const VIEW_KEY = 'nineRealms.botMoves';
+  let watchBots = true;
+  try { watchBots = localStorage.getItem(VIEW_KEY) !== 'instant'; } catch (e) { /* no storage */ }
+  let play = null;          // { frames, i, timer } while a playback runs
+  let frameHl = null;       // highlight for the frame being drawn
+  const FRAME_MS = { place: 260, attack: 420, move: 320, eliminate: 900 };
+
+  function endTurn() {
+    if (!g || g.auto || g.over || play) return false;
+    if (!watchBots) return Game.pressEndTurn(g);
+    const frames = [];
+    const snap = () => ({ owner: g.owner.slice(), troops: g.troops.slice(),
+      states: g.states.map((x) => x.slice()), round: g.round });
+    g.onEvent = function (ev) {
+      if (ev.type === 'movein') {            // fold the move-in into the battle it ends
+        if (frames.length) Object.assign(frames[frames.length - 1], snap());
+        return;
+      }
+      frames.push(Object.assign({ ev: ev, nation: g.current, events: g.events.slice() }, snap()));
+    };
+    let ok;
+    try { ok = Game.pressEndTurn(g); } finally { g.onEvent = null; }
+    if (ok && frames.length) {
+      play = { frames: frames, i: 0, timer: null };
+      stepPlayback();
+    }
+    return ok;
+  }
+
+  function stepPlayback() {
+    if (!play) return;
+    if (play.i >= play.frames.length) { endPlayback(); return; }
+    drawFrame(play.frames[play.i]);
+    const ms = FRAME_MS[play.frames[play.i].ev.type] || 300;
+    play.i++;
+    play.timer = setTimeout(stepPlayback, ms);
+  }
+
+  // Draw one frame by lending its board to the game object for one render.
+  function drawFrame(f) {
+    const keys = ['owner', 'troops', 'states', 'current', 'events', 'round', 'phase', 'sel',
+      'pendingConquest', 'picker', 'over'];
+    const real = {};
+    for (const k of keys) real[k] = g[k];
+    const ev = f.ev;
+    frameHl = { src: null, targets: [], pendingTo: null };
+    if (ev.type === 'attack' || ev.type === 'move') { frameHl.src = ev.from; frameHl.targets = [ev.to]; }
+    else if (ev.type === 'place') frameHl.targets = [ev.tile];
+    Object.assign(g, { owner: f.owner, troops: f.troops, states: f.states, current: f.nation,
+      events: f.events, round: f.round, phase: 'bots', sel: null, pendingConquest: null,
+      picker: null, over: false });
+    try { render(); } finally { Object.assign(g, real); frameHl = null; }
+  }
+
+  function endPlayback() {
+    if (!play) return;
+    clearTimeout(play.timer);
+    play = null;
+    render();
+  }
+  function skipPlayback() { endPlayback(); }
+
+  function renderBotView() {
+    const v = $('botview');
+    if (!v) return;
+    v.textContent = 'Bot moves: ' + (watchBots ? 'watch' : 'instant');
+    v.style.display = g && g.auto ? 'none' : '';
+  }
+  (function () {
+    const v = $('botview');
+    if (!v) return;
+    v.addEventListener('click', function () {
+      watchBots = !watchBots;
+      try { localStorage.setItem(VIEW_KEY, watchBots ? 'watch' : 'instant'); } catch (e) { /* no storage */ }
+      if (!watchBots && play) endPlayback(); else render();
+    });
+  })();
+
   // ---- keyboard -----------------------------------------------------------
   document.addEventListener('keydown', function (ev) {
+    if (play && (ev.key === ' ' || ev.key === 'Enter' || ev.key === 'Escape')) {
+      ev.preventDefault();
+      skipPlayback();
+      return;
+    }
+    if (play) return;
     if (!g || g.auto || g.over || ev.ctrlKey || ev.altKey || ev.metaKey) return;
     const k = ev.key;
     let handled = false;
@@ -440,7 +539,7 @@
       const lower = k.toLowerCase();
       if (lower === 'a') handled = Game.pressAttack(g);
       else if (lower === 'f') handled = Game.pressFortify(g);
-      else if (lower === 'e') handled = Game.pressEndTurn(g);
+      else if (lower === 'e') handled = endTurn();
     }
     if (handled) { ev.preventDefault(); render(); }
   });

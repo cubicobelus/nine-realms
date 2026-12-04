@@ -371,6 +371,8 @@
         g.emit({ type: 'eliminate', nation: c.attacker, defender: c.defender });
       }
     }
+    // the troops moving in (the move feed skips it; bot playback uses it)
+    if (!g.quiet) g.emit({ type: 'movein', nation: c.attacker, from: c.from, to: c.to, amount: moved });
     checkVictory(g);
     if (!g.over && !g.auto && g.current === 0) {
       if (g.quick) keepAttacking(g, c.from, c.to);

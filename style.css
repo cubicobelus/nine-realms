@@ -344,3 +344,19 @@ button.val:hover { filter: none; }
 
 .wilds-page #hint { border-width: 2px; box-shadow: 3px 3px 0 #000; font-size: 14px; }
 .wilds-page #hint .odds { color: #b01515; font-size: 15px; }
+
+/* Bot moves: watch / instant toggle (both pages) */
+#botview {
+  position: absolute;
+  right: 170px;
+  top: 12px;
+  padding: 4px 10px;
+  border: 1px solid #000;
+  background: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  cursor: pointer;
+  user-select: none;
+}
+#botview:hover { background: #eee; }
+.wilds-page #botview { top: 14px; right: 168px; line-height: 20px; border-width: 2px; box-shadow: 2px 2px 0 #000; }

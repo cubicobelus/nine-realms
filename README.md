@@ -17,7 +17,7 @@ The **Wilds** tab (`wilds.html`) plays the same rules on a generated island inst
 1. Reinforce: each click on your tile adds 1 troop; Shift-click puts all that are left there.
 2. Attack: click your tile (more than 1 troop), then an enemy next to it. Hover an enemy first to see your odds of taking it. After a win you choose how many troops move in (Enter takes the most; Shift-click the enemy to move all but one straight away), and the conquered tile stays selected so you can keep going. Click another of your tiles to attack from there instead; click the selected tile again, Escape or Deselect to stop.
 3. Fortify (f): click a tile to move troops from, then a tile of yours connected to it through your own tiles, then choose how many move (Shift-click moves all but one). You can fortify several times, but once you press Fortify you can no longer attack that turn.
-4. End Turn (e).
+4. End Turn (e). The bots then play; with **Bot moves: watch** (top right) each of their moves is shown in turn with the realm highlighted, and Skip or Space jumps straight to your turn. Click it to switch to **instant**. The choice is remembered in this browser.
 
 In a number picker, type digits and press Enter, or click; Escape clears typed digits first, then steps back.
 
