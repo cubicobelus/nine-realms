@@ -4,7 +4,9 @@ A four-nation conquest game on a 9x9 board. You lead red against three bots (blu
 
 ## Play
 
-Double-click `index.html` (Chrome or Edge, no server, no build). It opens **Wilds**; the **Classic** 9x9 board is the second tab (`classic.html`). Add `?seed=N` to the address to replay a particular map, for example `index.html?seed=42`. The seed is shown small in the corner.
+**Play in your browser: https://cubicobelus.github.io/nine-realms/** (works on phones too).
+
+Or run it offline: double-click `index.html` (Chrome or Edge, no server, no build). It opens **Wilds**; the **Classic** 9x9 board is the second tab (`classic.html`). Add `?seed=N` to the address to replay a particular map, for example `index.html?seed=42`. The seed is shown small in the corner.
 
 Your game is saved in this browser on every one of your turns; open the page again and press **Continue**. It works on phones too: the board goes on top in portrait, and an **All** button stands in for Shift.
 
