@@ -163,8 +163,10 @@
     g.levels = [g.level, g.level, g.level, g.level];
     if (opts.levels) g.levels = opts.levels.slice();
 
-    // Map: regenerate until every owned tile is 4-connected.
-    for (;;) {
+    // Deal: random owner and troops per tile, dealt again until every owned
+    // tile is connected and the start is not too lopsided (startCaps).
+    const caps = startCaps(map);
+    for (let tries = 0; ; tries++) {
       g.states = [[], [], [], []];
       for (const t of map.tiles) {
         // classic: 1 in 5 tiles is neutral space; maps with noSpace (Wilds,
@@ -172,12 +174,28 @@
         const chance = map.noSpace ? g.randInt(1, 4) : g.randInt(1, 5);
         if (chance <= 4) { g.owner[t] = chance - 1; g.states[chance - 1].push(t); } else g.owner[t] = SPACE;
       }
-      if (ownedConnected(map, g.owner)) break;
-    }
-    for (let n = 0; n < 4; n++) {
-      for (const t of g.states[n]) g.troops[t] = g.choice(START_TROOPS);
+      if (!ownedConnected(map, g.owner)) continue;
+      for (let n = 0; n < 4; n++) {
+        for (const t of g.states[n]) g.troops[t] = g.choice(START_TROOPS);
+      }
+      if (tries >= 5000 || startFair(g, caps)) break;
     }
     return g;
+  }
+
+  /* How lopsided a start may be: most minus fewest realms, and most minus
+   * fewest troops. About half the average gap of a free deal (Ethan,
+   * 2026-12-03): classic board 4 realms / 15 troops (free deal averages
+   * 8.4 / 27), Wilds 3 / 11 (7 / 22.5). A map can set its own startCaps. */
+  function startCaps(map) {
+    if (map.startCaps) return map.startCaps;
+    return map.grid ? { realms: 4, troops: 15 } : { realms: 3, troops: 11 };
+  }
+  function startFair(g, caps) {
+    const counts = g.states.map((s) => s.length);
+    const troops = [0, 1, 2, 3].map((n) => totalTroops(g, n));
+    return Math.max.apply(null, counts) - Math.min.apply(null, counts) <= caps.realms &&
+      Math.max.apply(null, troops) - Math.min.apply(null, troops) <= caps.troops;
   }
 
   /* Fast copy for look-ahead search: only what the rules need, its own RNG

@@ -21,6 +21,8 @@ The **Wilds** tab (`wilds.html`) plays the same rules on a generated island inst
 
 In a number picker, type digits and press Enter, or click; Escape clears typed digits first, then steps back.
 
+Starts are random but never too lopsided: the deal is redone until no nation has more than 4 realms or 15 troops over another (Wilds: 3 realms, 11 troops).
+
 Dice: attacker rolls up to 3 (leaving one troop behind), defender up to 2, ties go to the defender. Reinforcements are 3 + territories / 3 + continent bonuses, never below 3.
 
 ## Bots

@@ -246,6 +246,9 @@ test('B-1: game over locks the board and the buttons', () => {
 
 // recorded from the one-pass Expert before the search existed (bench: 556 wins in 2000 solo games vs expert1, seed 5001)
 const EXPERT2_SIGNATURE = [[2, 50, 7152], [1, 70, 5962], [2, 42, 5194]];
+// The frozen bot checks use the old free deal (no start caps), so the
+// recorded games stay valid and any change in them means the bots changed.
+const FREE_GRID = Object.assign({}, Game.GRID, { startCaps: { realms: 1e9, troops: 1e9 } });
 
 // ---- bots --------------------------------------------------------------------
 test('headless Auto game (4 expert bots) finishes with one winner', () => {
@@ -410,7 +413,7 @@ test('expert1 (frozen old Expert) still scores 119/81 against hard (200 games, s
   for (let i = 0; i < 200; i++) {
     const aSeats = i % 2 === 0 ? [0, 2] : [1, 3];
     const levels = [0, 1, 2, 3].map((n) => (aSeats.includes(n) ? 'expert1' : 'hard'));
-    const g = Game.createGame({ seed: 1 + i, auto: true, levels: levels });
+    const g = Game.createGame({ seed: 1 + i, auto: true, map: FREE_GRID, levels: levels });
     const w = Game.playToEnd(g, 3000);
     if (aSeats.includes(w)) a++; else b++;
   }
@@ -460,7 +463,7 @@ function withSearch(opts, fn) {
 test('expert2 (frozen one-pass Expert) plays the same fixed games as before', () => {
   const sig = [];
   for (const seed of [11, 12, 13]) {
-    const g = Game.createGame({ seed: seed, auto: true, levels: ['expert2', 'expert1', 'expert2', 'hard'] });
+    const g = Game.createGame({ seed: seed, auto: true, map: FREE_GRID, levels: ['expert2', 'expert1', 'expert2', 'hard'] });
     const w = Game.playToEnd(g, 3000);
     sig.push([w, g.turnCount, Array.from(g.troops).reduce((a, b, i) => a + b * (i + 1), 0)]);
   }
@@ -765,4 +768,21 @@ test('quick play: Fortify and End Turn work while a source is selected', () => {
   toActions(h);
   Game.clickTile(h, 12);
   assert.ok(Game.pressEndTurn(h));
+});
+
+test('starts are capped: realm and troop gaps stay within the map caps', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const g = Game.createGame({ seed: seed });
+    const counts = g.states.map((x) => x.length);
+    const troops = [0, 1, 2, 3].map((n) => Game.totalTroops(g, n));
+    assert.ok(Math.max(...counts) - Math.min(...counts) <= 4, 'realms, seed ' + seed);
+    assert.ok(Math.max(...troops) - Math.min(...troops) <= 15, 'troops, seed ' + seed);
+  }
+  const m = MapGen.generate(5);
+  const w = Game.createGame({ seed: 5, map: m });
+  const wc = w.states.map((x) => x.length);
+  assert.ok(Math.max(...wc) - Math.min(...wc) <= 3);
+  // a free deal (huge caps) keeps the old start
+  const free = Game.createGame({ seed: 54, map: FREE_GRID });
+  assert.deepEqual([0, 1, 2, 3].map((n) => Game.totalTroops(free, n)), [51, 19, 44, 81]);
 });
