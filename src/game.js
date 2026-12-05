@@ -143,6 +143,7 @@
       quick: !!opts.quick,   // fewer clicks for the human (quickClick); the UI turns it on
       level: opts.auto ? 'expert' : (opts.level || 'medium'),
       levels: null,
+      humans: (opts.humans || [0]).slice(),   // seats played by people (pass and play: several)
       owner: new Int8Array(map.size).fill(OFF),
       troops: new Array(map.size).fill(0),
       states: [[], [], [], []],
@@ -205,9 +206,10 @@
    * (reinforce or actions phase) and returns a plain object; loadState
    * rebuilds the game on the same map. The dice get a fresh random stream. */
   function saveState(g) {
-    if (g.auto || g.over || g.current !== 0 || (g.phase !== 'reinforce' && g.phase !== 'actions')) return null;
+    if (g.auto || g.over || !isHuman(g, g.current) || (g.phase !== 'reinforce' && g.phase !== 'actions')) return null;
     return {
       v: 1, seed: g.seed, level: g.level, levels: g.levels.slice(), quick: !!g.quick,
+      humans: g.humans.slice(), current: g.current,
       owner: Array.from(g.owner), troops: g.troops.slice(), states: g.states.map((s) => s.slice()),
       turnCount: g.turnCount, round: g.round, pool: g.pool, attackLocked: g.attackLocked,
       phase: g.phase, events: g.events.slice(-30), statusLines: g.statusLines.slice(),
@@ -217,11 +219,11 @@
   function loadState(s, opts) {
     opts = opts || {};
     const g = createGame({ seed: s.seed, level: s.level, levels: s.levels, map: opts.map,
-      quick: s.quick, log: opts.log });
+      quick: s.quick, log: opts.log, humans: s.humans || [0] });
     if (g.owner.length !== s.owner.length) throw new Error('saved game is for another map');
     for (let t = 0; t < s.owner.length; t++) { g.owner[t] = s.owner[t]; g.troops[t] = s.troops[t]; }
     g.states = s.states.map((x) => x.slice());
-    Object.assign(g, { current: 0, turnCount: s.turnCount, round: s.round, pool: s.pool,
+    Object.assign(g, { current: s.current || 0, turnCount: s.turnCount, round: s.round, pool: s.pool,
       attackLocked: s.attackLocked, phase: s.phase, events: s.events.slice(),
       statusLines: s.statusLines.slice(), sel: null, picker: null, pendingConquest: null, over: false });
     const rng = mulberry32((opts.diceSeed === undefined ? Math.floor(Math.random() * 4294967296) : opts.diceSeed) >>> 0);
@@ -286,6 +288,11 @@
     return total < 3 ? 3 : total;
   }
 
+  // Is seat n played by a person in this game?
+  function isHuman(g, n) { return !g.auto && g.humans.indexOf(n) >= 0; }
+  // An enemy tile for the nation whose turn it is.
+  function isFoe(g, t) { return g.owner[t] >= 0 && g.owner[t] !== g.current; }
+
   // A tile's name for messages: the map's own name for it, or its number.
   function tileName(g, t) {
     return g.map.names ? g.map.names[t] : String(t);
@@ -322,7 +329,7 @@
     if (g.sel === null) return [];
     const out = [];
     for (const nb of g.map.nbrs[g.sel]) {
-      if (g.owner[nb] >= 1) out.push(nb);
+      if (isFoe(g, nb)) out.push(nb);
     }
     return out;
   }
@@ -376,7 +383,7 @@
       g.log(NAMES[a] + ' lost ' + attackLosses + ' troop(s)');
       g.log(NAMES[d] + ' lost ' + defendLosses + ' troop(s)');
       g.emit({ type: 'attack', nation: a, defender: d, from: from, to: to,
-               lost: attackLosses, conquered: defending <= 0 });
+               lost: attackLosses, defLost: defendLosses, conquered: defending <= 0 });
     }
     if (defending <= 0) {
       if (!g.quiet) g.log(NAMES[a] + ' conquered ' + to + ' from ' + NAMES[d] + '!');
@@ -405,7 +412,7 @@
     // the troops moving in (the move feed skips it; bot playback uses it)
     if (!g.quiet) g.emit({ type: 'movein', nation: c.attacker, from: c.from, to: c.to, amount: moved });
     checkVictory(g);
-    if (!g.over && !g.auto && g.current === 0) {
+    if (!g.over && isHuman(g, g.current)) {
       if (g.quick) keepAttacking(g, c.from, c.to);
       else promptActions(g);
     }
@@ -414,8 +421,8 @@
   // Quick play, after a battle: stay in attack mode from the conquered tile if
   // it can attack again, else from the source, else back to the action menu.
   function keepAttacking(g, from, to) {
-    const next = [to, from].find((t) => t !== undefined && g.owner[t] === 0 && g.troops[t] > 1 &&
-      g.map.nbrs[t].some((nb) => g.owner[nb] >= 1));
+    const next = [to, from].find((t) => t !== undefined && g.owner[t] === g.current && g.troops[t] > 1 &&
+      g.map.nbrs[t].some((nb) => isFoe(g, nb)));
     if (next === undefined) { promptActions(g); return; }
     g.sel = next;
     g.phase = 'attackTo';
@@ -427,15 +434,15 @@
     if (g.over) return;
     const active = [];
     for (let n = 0; n < 4; n++) if (g.states[n].length > 0) active.push(n);
-    if (g.states[0].length === 0 && !g.auto) {
-      gameOver(g, null, 'GAME OVER - you were eliminated.');
+    if (!g.auto && g.humans.every((h) => g.states[h].length === 0)) {
+      gameOver(g, null, g.humans.length > 1 ? 'GAME OVER - every player is out.' : 'GAME OVER - you were eliminated.');
       return;
     }
     if (active.length === 1) {
       const w = active[0];
       let text;
       if (g.auto) text = NAMES[w] + ' wins the auto game.';
-      else if (w === 0) text = 'YOU WIN! Red conquered the map.';
+      else if (isHuman(g, w)) text = g.humans.length > 1 ? NAMES[w] + ' WINS! ' + NAMES[w] + ' conquered the map.' : 'YOU WIN! Red conquered the map.';
       else text = 'GAME OVER - ' + NAMES[w] + ' won.';
       gameOver(g, w, text);
     }
@@ -468,7 +475,7 @@
   function stepTurn(g) {
     if (g.over) return true;
     advanceTurn(g);
-    if (g.current === 0 && !g.auto) {
+    if (isHuman(g, g.current)) {
       startPlayerTurn(g);
       return true;
     }
@@ -521,10 +528,10 @@
 
   // ---- player flow --------------------------------------------------------
   function startPlayerTurn(g) {
-    g.pool = calculateReinforcements(g, 0);
+    g.pool = calculateReinforcements(g, g.current);
     g.attackLocked = false;
-    setStatus(g, 'Your turn. ' + g.pool + ' reinforcements have arrived' +
-      continentBonusMessage(g, 0) + '.', false);
+    setStatus(g, (g.humans.length > 1 ? NAMES[g.current] + "'s turn. " : 'Your turn. ') + g.pool +
+      ' reinforcements have arrived' + continentBonusMessage(g, g.current) + '.', false);
     promptReinforce(g);
   }
 
@@ -587,7 +594,7 @@
   function clickTile(g, t, mods) {
     if (g.over || !(t >= 0 && t < g.map.size && g.map.valid[t])) return;
     if (g.quick && quickClick(g, t, !!(mods && mods.shift))) return;
-    const mine = g.owner[t] === 0;
+    const mine = g.owner[t] === g.current;
     switch (g.phase) {
       case 'reinforce':
         if (mine) {
@@ -624,7 +631,7 @@
         if (!adjacent(g, from, t)) {
           setStatus(g, 'You can only attack adjacent territories.');
           promptActions(g);
-        } else if (g.owner[t] >= 1) {
+        } else if (isFoe(g, t)) {
           playerAttack(g, from, t);
         } else {
           setStatus(g, "You can't attack there.");
@@ -647,7 +654,7 @@
         const from = g.sel;
         if (!mine || t === from) {
           setStatus(g, 'Pick a different territory of yours to move to.');
-        } else if (!connected(g, 0, from, t)) {
+        } else if (!connected(g, g.current, from, t)) {
           setStatus(g, 'Those territories are not connected.');
         } else {
           const maxMove = g.troops[from] - 1;
@@ -702,7 +709,7 @@
    *   fortifyTo   click = choose how many, Shift-click = move all but one
    * After a won attack a plain click asks how many move in; Shift moves all. */
   function quickClick(g, t, shift) {
-    const mine = g.owner[t] === 0;
+    const mine = g.owner[t] === g.current;
     switch (g.phase) {
       case 'reinforce':
         if (!mine) { setStatus(g, "You can't place troops there."); return true; }
@@ -730,7 +737,7 @@
           setStatus(g, 'Attacking from ' + tileName(g, t) + ': click an enemy next to it, or another of your territories.');
           return true;
         }
-        if (g.owner[t] < 1 || !adjacent(g, g.sel, t)) {
+        if (!isFoe(g, t) || !adjacent(g, g.sel, t)) {
           setStatus(g, 'Pick an enemy next to ' + tileName(g, g.sel) + '.');
           return true;
         }
@@ -738,7 +745,7 @@
         return true;
       case 'fortifyTo': {
         const from = g.sel;
-        if (!mine || t === from || !connected(g, 0, from, t)) return false;   // normal messages
+        if (!mine || t === from || !connected(g, g.current, from, t)) return false;   // normal messages
         const maxMove = g.troops[from] - 1;
         if (maxMove > 1 && !shift) return false;                             // normal picker
         finishFortify(g, from, t, maxMove);
@@ -890,7 +897,7 @@
 
   const NineGame = {
     NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
-    ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
+    ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, isHuman: isHuman, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
     createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
     saveState: saveState, loadState: loadState,

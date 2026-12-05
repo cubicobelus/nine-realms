@@ -359,6 +359,7 @@
     },
     draw: draw,
     sizes: SIZES,
+    pointOf: function (t) { return map.wilds.centroid[t]; },
     size: sizeKey,
     legend: function (root, g, _map, ownerOf) {
       const title = document.createElement('div');

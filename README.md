@@ -8,6 +8,8 @@ A four-nation conquest game. You lead red against three bots (blue, orange, gree
 
 Or run it offline: double-click `index.html` (Chrome or Edge, no server, no build). It opens **Wilds**; the **Classic** 9x9 board is the second tab (`classic.html`). Add `?seed=N` to the address to replay a particular map, for example `index.html?seed=42`. The seed is shown small in the corner.
 
+**How to play** (top of the page) explains the rules; it opens by itself on your first visit. **Stats** shows your wins and losses against each bot level. **Pass and play** lets 2 to 4 people share one device and take turns, with bots in any empty seats; a screen asks you to pass the device between people.
+
 Your game is saved in this browser on every one of your turns; open the page again and press **Continue**. It works on phones too: the board goes on top in portrait, and an **All** button stands in for Shift.
 
 Pick a mode: Easy, Medium, Hard, Expert, or Auto (four expert bots play each other; Pause, Faster and Slower control it). A round counter sits in the top right.

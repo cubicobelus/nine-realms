@@ -90,6 +90,7 @@
     let hlLayer = null;
     return {
       makeMap: function () { return null; },
+      pointOf: function (id) { return [(id % 10) * T + T / 2, (10 - Math.floor(id / 10)) * T + T / 2]; },
       init: function (root, onTile, onHover) {
         for (let i = 1; i <= 9; i++) {
           const left = el('div', 'axis', root);          // 10, 20, ... 90
@@ -164,8 +165,11 @@
   const board = window.NineBoard || classicBoard();
   const map = board.makeMap(seed);
   board.init(boardEl, function (id, ev) {
-    if (!g || g.auto || play) return;
+    if (!g || g.auto || play || handoff !== null) return;
+    const before = g.events[g.events.length - 1];
     Game.clickTile(g, id, { shift: !!(ev && ev.shiftKey) || allMode });
+    const evs = g.events.slice(g.events.indexOf(before) + 1);
+    for (const e of evs) if (e.type === 'attack') battlePop(e);
     render();
     showHint(lastHover.id, lastHover.ev, lastHover.label);
   }, showHint);
@@ -244,12 +248,15 @@
     return makeButton('Continue: round ' + s.round + ' vs ' + (LEVEL_NAME[s.level] || s.level), '#d9f0ff', 0, resumeGame, cls);
   }
 
-  function startGame(mode) {
+  function startGame(mode, people) {
+    const humans = [];
+    for (let i = 0; i < (people || 1); i++) humans.push(i);
     g = Game.createGame({
       seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
-      log: function (m) { console.log(m); }, map: map || undefined, quick: true,
+      log: function (m) { console.log(m); }, map: map || undefined, quick: true, humans: humans,
     });
     Game.beginGame(g);
+    lastHuman = g.current;
     if (g.auto) schedule();
     render();
   }
@@ -345,7 +352,7 @@
     else if (g && g.phase === 'picker') rows = pickerRows();
     else if (g) rows = actionRows();
     // touch: the All toggle while it is your turn to click the map
-    if (TOUCH && g && !g.auto && !g.over && !play && g.current === 0 &&
+    if (TOUCH && g && !g.auto && !g.over && !play && handoff === null && Game.isHuman(g, g.current) &&
         ['reinforce', 'actions', 'attackTo', 'fortifyFrom', 'fortifyTo'].indexOf(g.phase) >= 0) {
       if (!rows.length) rows = [el('div', 'row')];
       rows[0].appendChild(allButton());
@@ -378,6 +385,7 @@
         const grid = el('div', 'menu', modesEl);
         for (const m of MODES.slice(0, 4)) grid.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
         modesEl.appendChild(makeButton('Watch 4 bots', MODES[4][2], 0, function () { startGame('auto'); }, 'mode wide'));
+        modesEl.appendChild(makeButton('Pass and play (2-4 people)', '#fde2c8', 0, function () { overlay = 'setup'; }, 'mode wide pnp'));
         if (board.sizes) {
           el('div', 'title island', modesEl).textContent = 'Island';
           const row = el('div', 'sizes', modesEl);
@@ -396,6 +404,7 @@
       for (const m of MODES) {
         modesEl.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
       }
+      modesEl.appendChild(makeButton('Pass and play', '#fde2c8', 0, function () { overlay = 'setup'; }, 'mode'));
       return;
     }
     if (SLEEK) {
@@ -406,7 +415,7 @@
         const head = el('div', 'head', d);
         el('span', 'sw', head);
         el('span', 'name', head).textContent = Game.NAMES[n];
-        if (n === 0 && !g.auto) el('span', 'you', head).textContent = 'YOU';
+        if (Game.isHuman(g, n)) el('span', 'you', head).textContent = g.humans.length > 1 ? 'P' + (g.humans.indexOf(n) + 1) : 'YOU';
         if (!alive) { el('div', 'big', d).textContent = 'out'; continue; }
         el('div', 'big', d).textContent = String(Game.totalTroops(g, n));
         el('div', 'small', d).textContent = g.states[n].length + ' realms · +' + Game.calculateReinforcements(g, n) + '/turn';
@@ -469,7 +478,14 @@
       return w === 0 ? 'You win!' : 'Defeated';
     }
     if (g.auto) return Game.NAMES[g.current] + ' is playing';
-    if (g.current !== 0 || g.phase === 'bots') return 'Bots are moving';
+    if (!Game.isHuman(g, g.current) || g.phase === 'bots') return 'Bots are moving';
+    if (handoff !== null) return 'Pass to ' + Game.NAMES[g.current];
+    const who = g.humans.length > 1 ? Game.NAMES[g.current] + ': ' : '';
+    const t = instructionPhase();
+    return t ? who + t : t;
+  }
+  function instructionPhase() {
+    const nm = (t) => Game.tileName(g, t);
     switch (g.phase) {
       case 'reinforce': return 'Place ' + g.pool + (g.pool === 1 ? ' troop' : ' troops') + '   (Shift-click: all)';
       case 'actions': return g.attackLocked ? 'Move troops, or end your turn' : 'Pick a realm to attack from';
@@ -514,10 +530,12 @@
     // While a playback runs, any redraw (a button, a key) shows the current
     // frame, never the real board ahead of time.
     if (play && !inFrame) { drawFrame(play.frames[Math.max(0, play.i - 1)]); return; }
+    if (!inFrame) recordGame();               // before the stats screen can be drawn
     renderMoves();
     roundEl.textContent = g && g.round > 0 ? 'Round ' + g.round : '';
     statusEl.textContent = '';
     renderBotView();
+    renderOverlay();
     if (play) {
       el('div', SLEEK ? 'instr' : '', statusEl).textContent =
         Game.NAMES[g.current] + ' is moving...' + (SLEEK ? '' : '  (Space: skip to your turn)');
@@ -550,7 +568,11 @@
 
   function endTurn() {
     if (!g || g.auto || g.over || play) return false;
-    if (!watchBots) return Game.pressEndTurn(g);
+    if (!watchBots) {
+      const ok0 = Game.pressEndTurn(g);
+      if (ok0) afterTurnChange();
+      return ok0;
+    }
     const frames = [];
     const snap = () => ({ owner: g.owner.slice(), troops: g.troops.slice(),
       states: g.states.map((x) => x.slice()), round: g.round });
@@ -566,7 +588,7 @@
     if (ok && frames.length) {
       play = { frames: frames, i: 0, timer: null };
       stepPlayback();
-    }
+    } else if (ok) afterTurnChange();
     return ok;
   }
 
@@ -574,6 +596,7 @@
     if (!play) return;
     if (play.i >= play.frames.length) { endPlayback(); return; }
     drawFrame(play.frames[play.i]);
+    if (play.frames[play.i].ev.type === 'attack') battlePop(play.frames[play.i].ev);
     const ms = FRAME_MS[play.frames[play.i].ev.type] || 300;
     play.i++;
     play.timer = setTimeout(stepPlayback, ms);
@@ -600,6 +623,7 @@
     if (!play) return;
     clearTimeout(play.timer);
     play = null;
+    afterTurnChange();
     render();
   }
   function skipPlayback() { endPlayback(); }
@@ -620,6 +644,181 @@
     });
   })();
 
+  // ---- battle feedback ------------------------------------------------------
+  // Each battle shows its losses floating up from both realms for a moment.
+  function battlePop(ev) {
+    if (!board.pointOf) return;
+    const pop = function (t, text, cls) {
+      const p = board.pointOf(t);
+      if (!p) return;
+      const d = el('div', 'pop ' + cls, boardEl);
+      d.textContent = text;
+      d.style.left = p[0] + 'px';
+      d.style.top = p[1] + 'px';
+      setTimeout(function () { d.remove(); }, 1100);
+    };
+    if (ev.lost) pop(ev.from, '-' + ev.lost, 'loss');
+    if (ev.conquered) pop(ev.to, 'taken', 'won');
+    else if (ev.defLost) pop(ev.to, '-' + ev.defLost, 'loss');
+    else pop(ev.to, 'held', 'held');
+  }
+
+  // ---- pass and play ----------------------------------------------------------
+  // Two to four people share one device. When the turn moves from one person
+  // to another, a screen asks to pass the device before the board is used.
+  let handoff = null;       // seat waiting to take the device, or null
+  let lastHuman = 0;        // the person who played last
+  function afterTurnChange() {
+    if (!g || g.over || g.humans.length < 2 || !Game.isHuman(g, g.current)) return;
+    if (g.current !== lastHuman) handoff = g.current;
+    lastHuman = g.current;
+  }
+
+  // ---- overlays: how to play, stats, pass the device, pass-and-play setup ------
+  let overlay = null;       // 'help' | 'stats' | 'setup' | null
+  let setupPeople = 2, setupLevel = 'medium';
+  const HELP_KEY = 'nineRealms.helpSeen';
+  const STATS_KEY = 'nineRealms.stats';
+
+  function readStats() {
+    try { return JSON.parse(localStorage.getItem(STATS_KEY)) || {}; } catch (e) { return {}; }
+  }
+  // One finished single-player game into the record: by page, level and size.
+  function recordGame() {
+    if (!g || !g.over || g.auto || g.humans.length > 1 || g.statsDone) return;
+    g.statsDone = true;
+    const st = readStats();
+    const key = (SLEEK ? 'wilds' : 'classic') + '|' + g.level + '|' + (board.size || '-');
+    const r = st[key] || { played: 0, won: 0, fastest: 0 };
+    r.played++;
+    if (g.result && g.result.winner === 0) {
+      r.won++;
+      if (!r.fastest || g.round < r.fastest) r.fastest = g.round;
+    }
+    st[key] = r;
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(st)); } catch (e) { /* no storage */ }
+  }
+
+  function card(title) {
+    const ov = $('overlay');
+    ov.textContent = '';
+    ov.className = 'on';
+    const c = el('div', 'ovcard', ov);
+    el('div', 'ovtitle', c).textContent = title;
+    return c;
+  }
+  function closeOverlay() { overlay = null; render(); }
+
+  function renderOverlay() {
+    const ov = $('overlay');
+    if (!ov) return;
+    if (handoff !== null && g && !g.over) {
+      const c = card('Pass to ' + Game.NAMES[handoff]);
+      ov.classList.add('solid');            // the map is hidden while the device changes hands
+      c.style.setProperty('--c', NATION_TEXT[handoff]);
+      c.classList.add('pass');
+      el('div', 'ovtext', c).textContent = 'Hand the device to the ' + Game.NAMES[handoff] +
+        ' player. The map stays hidden until they are ready.';
+      c.appendChild(makeButton("I'm " + Game.NAMES[handoff] + ' - start my turn', '#d9f0ff', 0,
+        function () { handoff = null; }, 'ovbtn'));
+      return;
+    }
+    if (overlay === 'help') {
+      const c = card('How to play');
+      const items = [
+        ['Goal', 'Take every realm on the map. You are Red; three bots play the other colours.'],
+        ['1. Place troops', 'Click your realms to add troops one at a time. Shift-click (or the All button on a phone) places them all.'],
+        ['2. Attack', 'Click one of your realms, then an enemy next to it. The % under the target is your chance to win. Win, and you choose how many troops move in. Keep attacking as long as you like.'],
+        ['3. Move troops', 'Optional: Fortify moves troops between your realms that are joined up. After that you cannot attack again this turn.'],
+        ['4. End turn', 'The bots move next. Watch their moves, or switch Bot moves to instant; Space skips ahead.'],
+        ['Troops per turn', '3, plus one for every 3 realms you hold, plus continent bonuses.'],
+        ['Continents', 'Hold every realm in a continent to earn its bonus every turn. The key shows each bonus; a held continent glows in its owner\'s colour.'],
+        ['Dice', 'The attacker rolls up to 3 dice and the defender up to 2; ties go to the defender. Bigger stacks win more often.'],
+        ['Pass and play', '2 to 4 people share one device and take turns, with bots in any empty seats. Pass the device when the screen says so.'],
+      ];
+      const list = el('div', 'helplist', c);
+      for (const [h, t] of items) {
+        const row = el('div', 'helprow', list);
+        el('div', 'hh', row).textContent = h;
+        el('div', 'ht', row).textContent = t;
+      }
+      c.appendChild(makeButton('Got it', '#d9e6f7', 0, function () {
+        try { localStorage.setItem(HELP_KEY, '1'); } catch (e) { /* no storage */ }
+        closeOverlay();
+      }, 'ovbtn'));
+      return;
+    }
+    if (overlay === 'stats') {
+      const c = card('Your record' + (SLEEK ? ' on Wilds' : ' on Classic'));
+      const st = readStats();
+      const page = SLEEK ? 'wilds' : 'classic';
+      const table = el('table', 'stats', c);
+      const head = el('tr', '', table);
+      for (const h of ['', 'Played', 'Won', 'Win %', 'Fastest win']) el('th', '', head).textContent = h;
+      let any = false;
+      for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert']]) {
+        let played = 0, won = 0, fastest = 0;
+        for (const k of Object.keys(st)) {
+          const [pg, l] = k.split('|');
+          if (pg !== page || l !== lv) continue;
+          played += st[k].played; won += st[k].won;
+          if (st[k].fastest && (!fastest || st[k].fastest < fastest)) fastest = st[k].fastest;
+        }
+        if (played) any = true;
+        const tr = el('tr', '', table);
+        el('td', 'lv', tr).textContent = name;
+        el('td', '', tr).textContent = String(played);
+        el('td', '', tr).textContent = String(won);
+        el('td', '', tr).textContent = played ? Math.round(100 * won / played) + '%' : '-';
+        el('td', '', tr).textContent = fastest ? fastest + (fastest === 1 ? ' round' : ' rounds') : '-';
+      }
+      if (!any) el('div', 'ovtext', c).textContent = 'No finished games yet. Games against bots are counted when they end.';
+      const row = el('div', 'ovrow', c);
+      row.appendChild(makeButton('Close', '#d9e6f7', 0, closeOverlay, 'ovbtn'));
+      if (any) row.appendChild(makeButton('Reset', '#f7d6d6', 0, function () {
+        const keep = {};
+        for (const k of Object.keys(st)) if (k.split('|')[0] !== page) keep[k] = st[k];
+        try { localStorage.setItem(STATS_KEY, JSON.stringify(keep)); } catch (e) { /* no storage */ }
+      }, 'ovbtn'));
+      return;
+    }
+    if (overlay === 'setup') {
+      const c = card('Pass and play');
+      el('div', 'ovtext', c).textContent = 'Play with friends on this one device. Take turns, and pass it on when the screen says so. Bots fill any empty seats.';
+      el('div', 'ovlabel', c).textContent = 'How many people?';
+      const r1 = el('div', 'ovrow', c);
+      for (const n of [2, 3, 4]) {
+        r1.appendChild(makeButton(String(n), n === setupPeople ? '#111' : '#fff', 0, function () { setupPeople = n; },
+          'ovpick' + (n === setupPeople ? ' on' : '')));
+      }
+      el('div', 'ovtext small', c).textContent = 'Seats: ' + Game.NAMES.slice(0, setupPeople).join(', ') +
+        (setupPeople < 4 ? '; bots play ' + Game.NAMES.slice(setupPeople).join(', ') : '') + '.';
+      if (setupPeople < 4) {
+        el('div', 'ovlabel', c).textContent = 'Bots';
+        const r2 = el('div', 'ovrow', c);
+        for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert']]) {
+          r2.appendChild(makeButton(name, lv === setupLevel ? '#111' : '#fff', 0, function () { setupLevel = lv; },
+            'ovpick' + (lv === setupLevel ? ' on' : '')));
+        }
+      }
+      const r3 = el('div', 'ovrow', c);
+      r3.appendChild(makeButton('Start', '#d9f2d9', 0, function () { overlay = null; startGame(setupLevel, setupPeople); }, 'ovbtn'));
+      r3.appendChild(makeButton('Back', '#eeeeee', 0, closeOverlay, 'ovbtn'));
+      return;
+    }
+    ov.className = '';
+    ov.textContent = '';
+  }
+
+  (function () {
+    const hb = $('helpbtn'), sb = $('statsbtn');
+    if (hb) hb.addEventListener('click', function () { overlay = 'help'; render(); });
+    if (sb) sb.addEventListener('click', function () { overlay = 'stats'; render(); });
+    let seen = false;
+    try { seen = localStorage.getItem(HELP_KEY) === '1'; } catch (e) { /* no storage */ }
+    if (!seen) overlay = 'help';
+  })();
+
   // ---- keyboard -----------------------------------------------------------
   document.addEventListener('keydown', function (ev) {
     if (play && (ev.key === ' ' || ev.key === 'Enter' || ev.key === 'Escape')) {
@@ -628,6 +827,11 @@
       return;
     }
     if (play) return;
+    if (overlay || handoff !== null) {
+      if (ev.key === 'Escape' && overlay) { closeOverlay(); ev.preventDefault(); }
+      else if (ev.key === 'Enter' && handoff !== null) { handoff = null; render(); ev.preventDefault(); }
+      return;
+    }
     if (!g || g.auto || g.over || ev.ctrlKey || ev.altKey || ev.metaKey) return;
     const k = ev.key;
     let handled = false;

@@ -827,3 +827,30 @@ test('huge fights use capped odds tables: fast, small, and the same odds at the 
   g.levels = ['expert2', 'hard', 'hard', 'hard'];
   assert.doesNotThrow(() => Bots.internals.botTurnAs(g, 0, 'expert2'));
 });
+
+test('pass and play: two people take turns, bots fill the rest, one person out does not end it', () => {
+  const g = Game.createGame({ seed: 31, level: 'easy', quick: true, humans: [0, 1] });
+  Game.beginGame(g);
+  assert.equal(g.current, 0);
+  assert.ok(Game.isHuman(g, 0) && Game.isHuman(g, 1) && !Game.isHuman(g, 2));
+  while (g.phase === 'reinforce') Game.clickTile(g, g.states[0][0], { shift: true });
+  assert.ok(Game.pressEndTurn(g));
+  assert.equal(g.current, 1, 'Blue (a person) is next, no bot turns in between');
+  assert.equal(g.phase, 'reinforce');
+  assert.match(g.statusLines.join(' '), /Blue's turn/);
+  // Blue clicks only work on Blue's realms
+  const redTile = g.states[0][0], blueTile = g.states[1][0];
+  const before = g.troops[redTile];
+  Game.clickTile(g, redTile);
+  assert.equal(g.troops[redTile], before);
+  Game.clickTile(g, blueTile, { shift: true });
+  assert.equal(g.phase, 'actions');
+  // Red knocked out: the game goes on while Blue is still in
+  for (const t of g.states[0]) { g.owner[t] = 2; g.states[2].push(t); }
+  g.states[0] = [];
+  Game.checkVictory(g);
+  assert.equal(g.over, false);
+  const s = Game.saveState(g);
+  assert.deepEqual([s.humans, s.current], [[0, 1], 1]);
+  assert.equal(Game.loadState(s).current, 1);
+});

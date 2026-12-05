@@ -407,3 +407,87 @@ html:has(body.portrait) { overflow-y: auto; height: auto; }
 /* the unscaled stage must not widen the page on phones */
 #stage { max-width: none; }
 body { width: 100%; overflow-x: hidden; }
+
+/* ===== battle pops, top buttons, overlays (both pages) ================= */
+.pop {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -50%);
+  padding: 1px 6px;
+  font-weight: bold;
+  font-size: 15px;
+  pointer-events: none;
+  animation: popup 1.1s ease-out forwards;
+  border: 2px solid #000;
+}
+.pop.loss { background: #fff; color: #b01515; }
+.pop.won { background: #111; color: #fff; }
+.pop.held { background: #fff; color: #145c22; }
+@keyframes popup {
+  0% { opacity: 0; transform: translate(-50%, -30%) scale(0.8); }
+  15% { opacity: 1; transform: translate(-50%, -70%) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
+}
+
+#topbtns {
+  position: absolute;
+  right: 330px;
+  top: 12px;
+  display: flex;
+  gap: 8px;
+}
+#topbtns span {
+  padding: 4px 10px;
+  border: 1px solid #000;
+  background: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  cursor: pointer;
+  user-select: none;
+}
+#topbtns span:hover { background: #eee; }
+.wilds-page #topbtns { top: 14px; right: 340px; }
+.wilds-page #topbtns span { border-width: 2px; box-shadow: 2px 2px 0 #000; line-height: 20px; }
+
+#overlay { display: none; }
+#overlay.on {
+  display: flex;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 90px;
+  background: rgba(244, 239, 226, 0.88);
+}
+.ovcard {
+  width: 640px;
+  max-width: 92%;
+  padding: 22px 26px;
+  border: 2px solid #000;
+  background: #fff;
+  box-shadow: 6px 6px 0 #000;
+}
+.ovcard.pass { box-shadow: 6px 6px 0 var(--c); text-align: center; margin-top: 120px; }
+.ovcard.pass .ovtitle { color: var(--c); font-size: 34px; }
+.ovtitle { font-size: 26px; font-weight: bold; margin-bottom: 14px; }
+.ovtext { font-size: 16px; line-height: 23px; margin-bottom: 16px; }
+.ovtext.small { font-size: 14px; color: #444; margin-top: 8px; }
+.ovlabel { font-size: 13px; font-weight: bold; letter-spacing: 0.1em; text-transform: uppercase; color: #555; margin: 12px 0 8px; }
+.ovrow { display: flex; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+#overlay button.ovbtn { height: 48px; padding: 0 22px; margin-top: 16px; }
+#overlay button.ovpick { height: 42px; min-width: 52px; padding: 0 14px; }
+#overlay button.ovpick.on { color: #fff; }
+.helplist { display: grid; gap: 9px; margin-bottom: 4px; }
+.helprow { display: grid; grid-template-columns: 150px 1fr; gap: 12px; font-size: 15px; line-height: 21px; }
+.helprow .hh { font-weight: bold; }
+table.stats { border-collapse: collapse; width: 100%; font-size: 16px; margin-bottom: 8px; }
+table.stats th, table.stats td { border-bottom: 2px solid #000; padding: 8px 6px; text-align: right; }
+table.stats th:first-child, table.stats td.lv { text-align: left; font-weight: bold; }
+.wilds-page button.mode.pnp { margin-top: 14px; height: 50px; font-size: 16px; }
+
+.portrait #topbtns { right: auto; left: 140px; top: 56px; }
+.portrait #overlay.on { padding-top: 40px; }
+.portrait .ovcard { width: 560px; }
+.portrait .helprow { grid-template-columns: 1fr; gap: 2px; }
+#overlay.on.solid { background: #f4efe2; }
