@@ -2,6 +2,8 @@
 
 A four-nation conquest game. You lead red against three bots (blue, orange, green) on a generated island (**Wilds**) or the classic 9x9 board. Hold a whole continent to earn its bonus troops each turn. Conquer the whole map to win.
 
+![Nine Realms: four colored nations fighting over a generated island.](preview.jpg)
+
 ## Play
 
 **Play in your browser: https://cubicobelus.github.io/nine-realms/** (works on phones too).
