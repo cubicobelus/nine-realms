@@ -19,6 +19,7 @@
   const $ = (id) => document.getElementById(id);
   const stage = $('stage'), statusEl = $('status'), boardEl = $('board');
   const nationsEl = $('nations'), legendEl = $('legend'), modesEl = $('modes');
+  let creditEl = null;
   const barEl = $('bar'), seedEl = $('seed'), roundEl = $('round');
 
   // ---- seed ---------------------------------------------------------------
@@ -229,6 +230,8 @@
       if (s) { s.size = board.size || ''; localStorage.setItem(SAVE_KEY, JSON.stringify(s)); }
     } catch (e) { /* storage full or blocked: play on without saving */ }
   }
+  const DEBUG = new URLSearchParams(location.search).has('debug');
+  function logFn(m) { if (DEBUG) console.log(m); }
   function resumeGame() {
     const s = readSave();
     if (!s) return;
@@ -238,7 +241,7 @@
         (s.size && s.size !== 'm' ? '&size=' + s.size : '') + '&resume=1';
       return;
     }
-    g = Game.loadState(s, { map: map || undefined, log: function (m) { console.log(m); } });
+    g = Game.loadState(s, { map: map || undefined, log: logFn });
     render();
   }
   const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
@@ -248,12 +251,25 @@
     return makeButton('Continue: round ' + s.round + ' vs ' + (LEVEL_NAME[s.level] || s.level), '#d9f0ff', 0, resumeGame, cls);
   }
 
+  // Continue plus a small way to throw the saved game away; adds nothing without a save.
+  function addContinue(parent, cls) {
+    const cont = continueButton(cls);
+    if (!cont) return;
+    parent.appendChild(cont);
+    const d = makeButton('Discard saved game', '#ffffff', 0, function () {
+      if (!confirm('Discard the saved game? This cannot be undone.')) return;
+      try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* no storage */ }
+      render();
+    }, 'discard');
+    parent.appendChild(d);
+  }
+
   function startGame(mode, people) {
     const humans = [];
     for (let i = 0; i < (people || 1); i++) humans.push(i);
     g = Game.createGame({
       seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
-      log: function (m) { console.log(m); }, map: map || undefined, quick: true, humans: humans,
+      log: logFn, map: map || undefined, quick: true, humans: humans,
     });
     Game.beginGame(g);
     lastHuman = g.current;
@@ -374,13 +390,19 @@
   }
 
   function renderPanel() {
+    drawPanel();
+    if (!creditEl) { creditEl = el('div', ''); creditEl.id = 'credit'; creditEl.textContent = 'A GAME BY CUBICOBELUS'; }
+    creditEl.style.display = g ? 'none' : '';
+    // pinned to the bottom of the stage (portrait: of the panel, the page scrolls there)
+    (document.body.classList.contains('portrait') ? $('panel') : stage).appendChild(creditEl);
+  }
+  function drawPanel() {
     nationsEl.textContent = '';
     legendEl.textContent = '';
     modesEl.textContent = '';
     if (!g) {
       if (SLEEK) {
-        const cont = continueButton('mode wide resume');
-        if (cont) modesEl.appendChild(cont);
+        addContinue(modesEl, 'mode wide resume');
         el('div', 'title', modesEl).textContent = 'Opponents';
         const grid = el('div', 'menu', modesEl);
         for (const m of MODES.slice(0, 4)) grid.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
@@ -399,8 +421,7 @@
       }
       const info = el('div', 'info', modesEl);
       info.textContent = 'Pick a mode to begin.';
-      const cont = continueButton('mode');
-      if (cont) modesEl.appendChild(cont);
+      addContinue(modesEl, 'mode');
       for (const m of MODES) {
         modesEl.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
       }

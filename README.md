@@ -41,7 +41,7 @@ Dice: attacker rolls up to 3 (leaving one troop behind), defender up to 2, ties 
 - Expert: hard plus a look ahead at the reply it invites, and it weighs targets by how strong each nation is (troops plus income), going after the leader and finishing off nearly dead nations.
   On top of that it plans each turn by look-ahead: it tries about a dozen whole-turn plans (where to put reinforcements, whom to attack) on copies of the game, plays each forward two rounds with random dice, and plays the plan with the best average result (`src/search.js`, about 100 ms a turn). The earlier one-pass Expert is kept as the bench level `expert2`.
 
-Bot moves are printed to the browser console.
+Add ?debug to the URL to log bot moves to the browser console.
 
 ## Tests and benchmark
 

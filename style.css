@@ -491,3 +491,17 @@ table.stats th:first-child, table.stats td.lv { text-align: left; font-weight: b
 .portrait .ovcard { width: 560px; }
 .portrait .helprow { grid-template-columns: 1fr; gap: 2px; }
 #overlay.on.solid { background: #f4efe2; }
+
+button.discard { display: block; height: 28px; padding: 0 10px; margin: -6px 0 18px; font-size: 13px; font-weight: normal; background: #fff; }
+#credit {
+  position: absolute;
+  left: 0;
+  width: 1120px;
+  bottom: 10px;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.3em;
+  color: #999;
+  pointer-events: none;
+}
+.portrait #credit { width: 100%; bottom: 0; font-size: 11px; letter-spacing: 0.25em; }
