@@ -113,16 +113,30 @@
   function attackWinProbability(attackers, defenders) {
     if (defenders <= 0) return 1.0;
     if (attackers <= 1) return 0.0;
-    if (!WIN[attackers] || WIN[attackers].length <= defenders) fillTables(attackers, defenders);
-    return WIN[attackers][defenders];
+    const c = capped(attackers, defenders);
+    if (!WIN[c.a] || WIN[c.a].length <= c.d) fillTables(c.a, c.d);
+    return WIN[c.a][c.d];
   }
 
   // Expected attacking troops left if the attack succeeds.
   function expectedSurvivingAttackers(attackers, defenders) {
     if (defenders <= 0) return attackers;
     if (attackers <= 1) return 0.0;
+    const c = capped(attackers, defenders);
     attackWinProbability(attackers, defenders);
-    return SURV[attackers][defenders];
+    return SURV[c.a][c.d] * c.scale;
+  }
+
+  /* The exact tables grow with attackers x defenders (3000 vs 3000 took about
+   * 180 MB), so fights bigger than ODDS_CAP a side are looked up scaled down
+   * to the cap, keeping the ratio; at that size the odds depend almost only
+   * on the ratio. Survivors are scaled back up. Smaller fights are exact. */
+  const ODDS_CAP = 200;
+  function capped(a, d) {
+    if (a <= ODDS_CAP && d <= ODDS_CAP) return { a: a, d: d, scale: 1 };
+    const k = ODDS_CAP / Math.max(a, d);
+    const ca = Math.max(2, Math.round(a * k)), cd = Math.max(1, Math.round(d * k));
+    return { a: ca, d: cd, scale: a / ca };
   }
 
   // ---- board helpers ------------------------------------------------------

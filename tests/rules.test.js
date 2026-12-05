@@ -809,3 +809,21 @@ test('save and resume: the board, the turn and the phase come back on the same m
   const a = Game.createGame({ seed: 3, auto: true });
   assert.equal(Game.saveState(a), null, 'auto games are not saved');
 });
+
+test('huge fights use capped odds tables: fast, small, and the same odds at the same ratio', () => {
+  const before = process.memoryUsage().heapUsed;
+  const t0 = Date.now();
+  const p = Bots.attackWinProbability(6000, 4000);
+  assert.ok(p > 0.99);
+  assert.equal(Bots.attackWinProbability(3000, 3000), Bots.attackWinProbability(200, 200));
+  assert.ok(Math.abs(Bots.expectedSurvivingAttackers(4000, 400) - 20 * Bots.expectedSurvivingAttackers(200, 20)) < 1e-6);
+  assert.ok(Date.now() - t0 < 2000, 'quick');
+  assert.ok(process.memoryUsage().heapUsed - before < 50e6, 'small');
+  // a bot turn on a board of giant stacks finishes
+  const g = blankGame(8);
+  give(g, 0, [11, 12, 13], 4000);
+  give(g, 1, [21, 22, 23], 3500);
+  give(g, 2, [55], 1);
+  g.levels = ['expert2', 'hard', 'hard', 'hard'];
+  assert.doesNotThrow(() => Bots.internals.botTurnAs(g, 0, 'expert2'));
+});
