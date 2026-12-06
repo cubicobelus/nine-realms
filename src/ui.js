@@ -760,6 +760,7 @@
         ['Troops per turn', '3, plus one for every 3 realms you hold, plus continent bonuses.'],
         ['Continents', 'Hold every realm in a continent to earn its bonus every turn. The key shows each bonus; a held continent glows in its owner\'s colour.'],
         ['Dice', 'The attacker rolls up to 3 dice and the defender up to 2; ties go to the defender. Bigger stacks win more often.'],
+        ['Opponents', 'Pick Easy, Medium, Hard or Expert bots, or Mixed: each bot gets a random level, shown on its card.'],
         ['Pass and play', '2 to 4 people share one device and take turns, with bots in any empty seats. Pass the device when the screen says so.'],
       ];
       const list = el('div', 'helplist', c);

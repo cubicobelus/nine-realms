@@ -460,6 +460,9 @@ body { width: 100%; overflow-x: hidden; }
   align-items: flex-start;
   justify-content: center;
   padding-top: 90px;
+  padding-bottom: 24px;
+  box-sizing: border-box;
+  overflow-y: auto;
   background: rgba(244, 239, 226, 0.88);
 }
 .ovcard {
