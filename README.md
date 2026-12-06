@@ -14,7 +14,7 @@ Or run it offline: double-click `index.html` (Chrome or Edge, no server, no buil
 
 Your game is saved in this browser on every one of your turns; open the page again and press **Continue**. It works on phones too: the board goes on top in portrait, and an **All** button stands in for Shift.
 
-Pick a mode: Easy, Medium, Hard, Expert, or Auto (four expert bots play each other; Pause, Faster and Slower control it). A round counter sits in the top right.
+Pick a mode: Easy, Medium, Hard, Expert, Mixed (each bot gets a random level, never all the same, shown on its card), or Auto (four expert bots play each other; Pause, Faster and Slower control it). A round counter sits in the top right.
 
 ## Wilds
 

@@ -11,6 +11,7 @@
     ['Hard', 'hard', '#f7d6d6'], ['Expert', 'expert', '#e8d6f7'],
     ['Auto: 4 bots', 'auto', '#dfe6f0'],
   ];
+  const MIXED = ['Mixed (random levels)', 'mixed', '#d6eef0'];
 
   // The Wilds page (body.wilds-page) gets the compact look: one short
   // instruction line, small cards, a short move feed. Classic is unchanged.
@@ -244,7 +245,7 @@
     g = Game.loadState(s, { map: map || undefined, log: logFn });
     render();
   }
-  const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
+  const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert', mixed: 'Mixed' };
   function continueButton(cls) {
     const s = readSave();
     if (!s) return null;
@@ -269,6 +270,7 @@
     for (let i = 0; i < (people || 1); i++) humans.push(i);
     g = Game.createGame({
       seed: seed, level: mode === 'auto' ? 'expert' : mode, auto: mode === 'auto',
+      levels: mode === 'mixed' ? Game.mixedLevels(humans) : undefined,
       log: logFn, map: map || undefined, quick: true, humans: humans,
     });
     Game.beginGame(g);
@@ -406,6 +408,7 @@
         el('div', 'title', modesEl).textContent = 'Opponents';
         const grid = el('div', 'menu', modesEl);
         for (const m of MODES.slice(0, 4)) grid.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
+        modesEl.appendChild(makeButton(MIXED[0], MIXED[2], 0, function () { startGame('mixed'); }, 'mode wide mixed'));
         modesEl.appendChild(makeButton('Watch 4 bots', MODES[4][2], 0, function () { startGame('auto'); }, 'mode wide'));
         modesEl.appendChild(makeButton('Pass and play (2-4 people)', '#fde2c8', 0, function () { overlay = 'setup'; }, 'mode wide pnp'));
         if (board.sizes) {
@@ -422,7 +425,7 @@
       const info = el('div', 'info', modesEl);
       info.textContent = 'Pick a mode to begin.';
       addContinue(modesEl, 'mode');
-      for (const m of MODES) {
+      for (const m of MODES.slice(0, 4).concat([MIXED], MODES.slice(4))) {
         modesEl.appendChild(makeButton(m[0], m[2], 0, function () { startGame(m[1]); }, 'mode'));
       }
       modesEl.appendChild(makeButton('Pass and play', '#fde2c8', 0, function () { overlay = 'setup'; }, 'mode'));
@@ -437,6 +440,7 @@
         el('span', 'sw', head);
         el('span', 'name', head).textContent = Game.NAMES[n];
         if (Game.isHuman(g, n)) el('span', 'you', head).textContent = g.humans.length > 1 ? 'P' + (g.humans.indexOf(n) + 1) : 'YOU';
+        else if (g.level === 'mixed') el('span', 'you lvl', head).textContent = LEVEL_NAME[g.levels[n]].toUpperCase();
         if (!alive) { el('div', 'big', d).textContent = 'out'; continue; }
         el('div', 'big', d).textContent = String(Game.totalTroops(g, n));
         el('div', 'small', d).textContent = g.states[n].length + ' realms · +' + Game.calculateReinforcements(g, n) + '/turn';
@@ -448,7 +452,8 @@
       const gain = g.states[n].length ? Game.calculateReinforcements(g, n) : 0;
       el('div', 'l1', d).textContent = name + ' Troops: ' + Game.totalTroops(g, n);
       el('div', 'l1', d).textContent = name + ' Territories: ' + g.states[n].length;
-      el('div', 'l3', d).textContent = '+' + gain + ' per turn';
+      el('div', 'l3', d).textContent = '+' + gain + ' per turn' +
+        (g.level === 'mixed' && !Game.isHuman(g, n) ? ' · ' + LEVEL_NAME[g.levels[n]] : '');
     }
 
     const ownerOf = {};
@@ -777,7 +782,7 @@
       const head = el('tr', '', table);
       for (const h of ['', 'Played', 'Won', 'Win %', 'Fastest win']) el('th', '', head).textContent = h;
       let any = false;
-      for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert']]) {
+      for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert'], ['mixed', 'Mixed']]) {
         let played = 0, won = 0, fastest = 0;
         for (const k of Object.keys(st)) {
           const [pg, l] = k.split('|');
@@ -817,7 +822,7 @@
       if (setupPeople < 4) {
         el('div', 'ovlabel', c).textContent = 'Bots';
         const r2 = el('div', 'ovrow', c);
-        for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert']]) {
+        for (const [lv, name] of [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert'], ['mixed', 'Mixed']]) {
           r2.appendChild(makeButton(name, lv === setupLevel ? '#111' : '#fff', 0, function () { setupLevel = lv; },
             'ovpick' + (lv === setupLevel ? ' on' : '')));
         }

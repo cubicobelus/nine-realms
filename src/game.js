@@ -116,7 +116,21 @@
     return seen.size === tiles.length;
   }
 
-  /* opts: seed (number), level ('easy'|'medium'|'hard'|'expert'),
+  /* Mixed opponents: each bot seat gets a random level, never all the same
+   * when there are two or more bots. People's seats get 'medium' as a filler. */
+  const BOT_LEVELS = ['easy', 'medium', 'hard', 'expert'];
+  function mixedLevels(humans, rand) {
+    humans = humans || [0];
+    rand = rand || Math.random;
+    for (;;) {
+      const lv = [0, 1, 2, 3].map((n) => humans.indexOf(n) >= 0 ? 'medium'
+        : BOT_LEVELS[Math.floor(rand() * BOT_LEVELS.length)]);
+      const bots = lv.filter((l, n) => humans.indexOf(n) < 0);
+      if (bots.length < 2 || bots.some((l) => l !== bots[0])) return lv;
+    }
+  }
+
+  /* opts: seed (number), level ('easy'|'medium'|'hard'|'expert'|'mixed'; mixed needs levels),
    *       auto (true: all four nations are bots), log (function),
    *       map (a map object; default GRID, the classic board). */
   function createGame(opts) {
@@ -897,7 +911,8 @@
 
   const NineGame = {
     NATIONS: NATIONS, NAMES: NAMES, DIRS: DIRS, CONTINENTS: CONTINENTS,
-    ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, isHuman: isHuman, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
+    ALL_TILES: ALL_TILES, SPACE: SPACE, tileName: tileName, isHuman: isHuman,
+    BOT_LEVELS: BOT_LEVELS, mixedLevels: mixedLevels, GRID: GRID, makeGridMap: makeGridMap, finishMap: finishMap,
     isValidTerritory: isValidTerritory, mulberry32: mulberry32,
     createGame: createGame, cloneGame: cloneGame, beginGame: beginGame,
     saveState: saveState, loadState: loadState,

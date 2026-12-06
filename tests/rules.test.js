@@ -854,3 +854,24 @@ test('pass and play: two people take turns, bots fill the rest, one person out d
   assert.deepEqual([s.humans, s.current], [[0, 1], 1]);
   assert.equal(Game.loadState(s).current, 1);
 });
+
+test('mixed opponents: real bot levels, never all the same, kept by save and resume', () => {
+  let x = 7;
+  const rand = () => { x = (x * 16807) % 2147483647; return x / 2147483647; };
+  const seen = new Set();
+  for (let i = 0; i < 500; i++) {
+    const lv = Game.mixedLevels([0], rand);
+    const bots = lv.slice(1);
+    assert.ok(bots.every((l) => Game.BOT_LEVELS.includes(l)));
+    assert.ok(new Set(bots).size > 1, 'three bots all ' + bots[0]);
+    bots.forEach((l) => seen.add(l));
+  }
+  assert.equal(seen.size, 4);
+  const one = Game.mixedLevels([0, 1, 2], rand);
+  assert.ok(Game.BOT_LEVELS.includes(one[3]));
+  const g = Game.createGame({ seed: 5, level: 'mixed', levels: ['medium', 'easy', 'expert', 'hard'] });
+  Game.beginGame(g);
+  const s = Game.saveState(g);
+  assert.deepEqual([s.level, s.levels], ['mixed', ['medium', 'easy', 'expert', 'hard']]);
+  assert.deepEqual(Game.loadState(s).levels, ['medium', 'easy', 'expert', 'hard']);
+});
